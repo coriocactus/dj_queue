@@ -893,11 +893,7 @@ CI runs the Django 6.0 floor versions alongside PostgreSQL 18, MySQL 9.7 and 26.
 
 ## Rolling upgrades
 
-`dj_queue` supports live queue reads and writes across a one-generation **N−1 -> N** rolling deployment through an expand, bridge, activate, and contract migration sequence:
-
-- **Expand and bridge**: release N adds nullable columns and writes both representations while keeping the old representation authoritative for N−1 writers. Expansion migrations keep one DDL operation per hot-table migration so lock conflicts can retry safely; constraints that a supported database cannot add online stay enforced in operations and `--deep` health until a later release.
-- **Activate and contract**: release N+1 switches authority after N−1 has left the fleet, and a later contract release drops retired compatibility columns or adds `NOT NULL` constraints once its minimum compatible N−1 release no longer references them.
-- **Compatibility**: N−1 can be any release from the previous minor line onward. Skipping a minor release while writers are live, or running N−2 processes alongside N, is unsupported.
+`dj_queue` supports live queue reads and writes while a deployment rolls from release N−1 to N. N−1 can be any release from the previous minor line onward; skipping a minor release while writers are live, or running N−2 processes alongside N, is unsupported.
 
 Recommended deployment sequence:
 
@@ -908,18 +904,6 @@ Recommended deployment sequence:
 5. Verify completion of the queue fleet rollout with `python manage.py dj_queue_health --require-version <N version>` and confirm in your deployment platform that no N−1 producer remains.
 
 If you roll application and queue code back from N to N−1, keep release N's applied database migrations in place; do not reverse migrations during a live rollback. Because persisted jobs can outlive a deployment, keep application task import paths and argument signatures backward-compatible across adjacent releases, introducing a new task function when a breaking signature change is required.
-
-Maintainers verify N−1 -> N upgrades against isolated wheels and live background writers with `bin/prerelease.py` (backed by the **Mixed-version upgrade check** workflow on PostgreSQL 14, MySQL 8.0, and MariaDB 10.6):
-
-```bash
-bin/prerelease.py \
-  --from-ref <N−1 tag> \
-  --to-ref <N tag> \
-  --backend postgres \
-  --django '>=6.0,<6.1'
-```
-
-`bin/prerelease.py` creates an isolated database, validates immediate, scheduled, concurrency-limited, bulk, recurring, and fail/retry workloads across pre-migration, live-DDL, mixed-version, and N-only phases, drops the database on success unless `--keep-database` is passed, and writes wheels, manifests, and logs under `benchmark-results/`. It requires one shared rollout protocol and the same Django version; it is a correctness check, not a capacity or latency benchmark, and backend-specific DDL changes may need extra database versions.
 
 ## PostgreSQL maintenance
 
