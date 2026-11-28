@@ -60,8 +60,13 @@ jobs:
             django:
               version: "6.1"
               group: django61
-          - os: macos-latest
+          - os: ubuntu-latest
             python-version: "3.14"
+            django:
+              version: "6.1"
+              group: django61
+          - os: macos-latest
+            python-version: "3.15"
             django:
               version: "6.1"
               group: django61
@@ -121,7 +126,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.3.3
         with:
           version: "0.13.8"
-          python-version: "3.14"
+          python-version: "3.15"
       - run: uv sync --locked --group ${{ matrix.group }}
       - if: matrix.psycopg == 'python'
         run: sudo apt-get update && sudo apt-get install -y libpq5
@@ -175,7 +180,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.3.3
         with:
           version: "0.13.8"
-          python-version: "3.14"
+          python-version: "3.15"
       - run: uv sync --locked --group ${{ matrix.group }}
       - run: uv run --no-sync pytest
         env:
@@ -219,7 +224,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.3.3
         with:
           version: "0.13.8"
-          python-version: "3.14"
+          python-version: "3.15"
       - run: uv sync --locked --group ${{ matrix.group }}
       - run: uv run --no-sync pytest
         env:
