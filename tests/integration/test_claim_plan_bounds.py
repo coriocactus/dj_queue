@@ -27,7 +27,7 @@ pytestmark = [
 LIMIT = 16
 BACKLOG = 5_000
 FINISHED_JOBS = 50_000
-# a claim whose cost follows its limit measures 44 to 105 buffers here on PostgreSQL 14 to 18
+# a claim whose cost follows its limit measures 44 to 119 buffers here on PostgreSQL 14 to 19
 # (50 to 180 in ADR 0023) and the cheapest one that scans this backlog measures 3,816, so the
 # bound sits between them with room for drift across majors
 BUFFER_BOUND = 1_000

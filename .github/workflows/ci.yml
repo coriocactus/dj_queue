@@ -94,16 +94,16 @@ jobs:
             group: django60
             psycopg: binary
             plan-bounds: true
-          - postgres-version: "18"
+          - postgres-version: "19"
             django: "6.0"
             group: django60
             psycopg: binary
             plan-bounds: true
-          - postgres-version: "18"
+          - postgres-version: "19"
             django: "6.1"
             group: django61
             psycopg: binary
-          - postgres-version: "18"
+          - postgres-version: "19"
             django: "6.1"
             group: django61
             psycopg: python
@@ -201,7 +201,7 @@ jobs:
           - mariadb-version: "12.3"
             django: "6.1"
             group: django61
-          - mariadb-version: "13.0"
+          - mariadb-version: "13.1"
             django: "6.1"
             group: django61
     services:

@@ -889,7 +889,7 @@ Minimum supported database versions follow the installed Django release:
 | `6.0` | `14+` | `8.0.11+` | `10.6+` | `3.31+` |
 | `6.1` | `15+` | `8.4+` | `10.11+` | `3.37+` |
 
-CI runs the Django 6.0 floor versions alongside PostgreSQL 18, MySQL 9.7 and 26.10, and MariaDB 12.3 and 13.0; Django 6.1 only runs with database versions it supports. Other Django database vendors raise `ImproperlyConfigured` during capability detection.
+CI runs the Django 6.0 floor versions alongside PostgreSQL 19, MySQL 9.7 and 26.10, and MariaDB 12.3 and 13.1; Django 6.1 only runs with database versions it supports. Other Django database vendors raise `ImproperlyConfigured` during capability detection.
 
 ## Rolling upgrades
 
