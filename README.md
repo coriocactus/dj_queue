@@ -20,7 +20,7 @@ Django applications already treat the relational database as the durable system 
 - polling is the correctness path on every supported database; `SELECT ... FOR UPDATE SKIP LOCKED` and PostgreSQL `LISTEN`/`NOTIFY` are optional latency and throughput optimizations
 - runtime supervision (`fork` or `async`), operational controls, Django admin views, health checks, and Prometheus/JSON telemetry ship in one package
 
-For trade-offs against Celery, RQ, Procrastinate, Huey, and other `django.tasks` backends, see [docs/COMPARISONS.md](docs/COMPARISONS.md). For throughput and contention measurements across supported databases, see [docs/benchmarks/](docs/benchmarks/).
+For trade-offs against Celery, RQ, Procrastinate, Huey, and other `django.tasks` backends, see [docs/COMPARISONS.md](docs/COMPARISONS.md). For throughput and contention measurements across supported databases, see [docs/benchmarks/](docs/benchmarks/). The [PostgreSQL report with a 1 ms network round trip](docs/benchmarks/postgres-network.md) is closest to a database on another host.
 
 ## Table of contents
 

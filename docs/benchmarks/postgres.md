@@ -2,20 +2,20 @@
 
 > Local development benchmark. Treat these numbers as reproducibility evidence, not a portable capacity guarantee.
 
-Generated: 2026-11-15T14:12:33.585496+00:00
+Generated: 2026-12-23T13:32:08.255496+00:00
 
 ## Environment
 
 - backend: `postgres`
 - database: `postgresql` `dj_queue_benchmark`
-- database version: `PostgreSQL 18.6 (Debian 18.6-1.pgdg13+2) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`
-- Python: `3.14.10`
+- database version: `PostgreSQL 19.0 (Debian 19.0-2.pgdg13+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`
+- Python: `3.15.2`
 - Django: `6.1.3`
 - psycopg implementation: `binary`
-- dj_queue: `0.19.0`
+- dj_queue: `0.20.0`
 - platform: `macOS-27.2.1-arm64-arm-64bit-Mach-O`
 - machine: `arm64`
-- revision: `bc700f093bc4`
+- revision: `c61d286999c9`
 - benchmark worker count: `4`
 - benchmark worker threads: `8`
 - preserve finished jobs: `True`
@@ -32,12 +32,12 @@ Generated: 2026-11-15T14:12:33.585496+00:00
 
 | size | run | duration_seconds | jobs_per_second | query_count_sample | **latency_p95_ms** | ready_count | job_count | latency_mean_ms | latency_p50_ms | latency_p99_ms |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1000 | 0 | 2.138 | 467.826 | 4 | **3.403** | 1000 | 1000 | 2.136 | 1.991 | 4.038 |
-| 1000 | 1 | 2.282 | 438.194 | 4 | **3.513** | 1000 | 1000 | 2.281 | 2.077 | 3.972 |
-| 1000 | 2 | 2.864 | 349.161 | 4 | **4.173** | 1000 | 1000 | 2.862 | 2.740 | 5.369 |
-| 10000 | 0 | 33.578 | 297.810 | 4 | **5.265** | 10000 | 10000 | 3.356 | 3.133 | 6.254 |
-| 10000 | 1 | 30.246 | 330.618 | 4 | **4.814** | 10000 | 10000 | 3.023 | 2.864 | 5.919 |
-| 10000 | 2 | 26.359 | 379.378 | 4 | **4.631** | 10000 | 10000 | 2.634 | 2.401 | 5.702 |
+| 1000 | 0 | 1.144 | 874.216 | 1 | **1.374** | 1000 | 1000 | 1.143 | 1.128 | 1.593 |
+| 1000 | 1 | 1.019 | 980.994 | 1 | **1.231** | 1000 | 1000 | 1.018 | 1.025 | 1.370 |
+| 1000 | 2 | 1.035 | 966.394 | 1 | **1.243** | 1000 | 1000 | 1.034 | 1.044 | 1.498 |
+| 10000 | 0 | 12.869 | 777.070 | 1 | **2.223** | 10000 | 10000 | 1.286 | 1.133 | 2.400 |
+| 10000 | 1 | 17.321 | 577.333 | 1 | **2.440** | 10000 | 10000 | 1.731 | 1.517 | 3.046 |
+| 10000 | 2 | 16.408 | 609.455 | 1 | **2.387** | 10000 | 10000 | 1.639 | 1.419 | 3.002 |
 
 ### `bulk-enqueue`: bulk immediate enqueue throughput and SQL statement count
 
@@ -48,12 +48,12 @@ Generated: 2026-11-15T14:12:33.585496+00:00
 
 | size | run | duration_seconds | **jobs_per_second** | query_count | ready_count | job_count |
 |---|---|---|---|---|---|---|
-| 1000 | 0 | 0.106 | **9442.666** | 4 | 1000 | 1000 |
-| 1000 | 1 | 0.085 | **11827.822** | 4 | 1000 | 1000 |
-| 1000 | 2 | 0.072 | **13920.686** | 4 | 1000 | 1000 |
-| 10000 | 0 | 0.550 | **18196.222** | 4 | 10000 | 10000 |
-| 10000 | 1 | 0.539 | **18557.128** | 4 | 10000 | 10000 |
-| 10000 | 2 | 0.550 | **18172.402** | 4 | 10000 | 10000 |
+| 1000 | 0 | 0.069 | **14526.605** | 4 | 1000 | 1000 |
+| 1000 | 1 | 0.060 | **16535.098** | 4 | 1000 | 1000 |
+| 1000 | 2 | 0.073 | **13726.169** | 4 | 1000 | 1000 |
+| 10000 | 0 | 0.596 | **16780.311** | 4 | 10000 | 10000 |
+| 10000 | 1 | 0.588 | **17003.943** | 4 | 10000 | 10000 |
+| 10000 | 2 | 0.585 | **17103.610** | 4 | 10000 | 10000 |
 
 ### `scheduled-promotion`: due scheduled-row promotion from a mixed due/future backlog
 
@@ -64,12 +64,12 @@ Generated: 2026-11-15T14:12:33.585496+00:00
 
 | size | run | duration_seconds | **rows_per_second** | ready_count | promoted_count | future_scheduled_count |
 |---|---|---|---|---|---|---|
-| 1000 | 0 | 0.040 | **25078.763** | 1000 | 1000 | 1000 |
-| 1000 | 1 | 0.049 | **20257.113** | 1000 | 1000 | 1000 |
-| 1000 | 2 | 0.041 | **24389.624** | 1000 | 1000 | 1000 |
-| 10000 | 0 | 0.478 | **20926.465** | 10000 | 10000 | 10000 |
-| 10000 | 1 | 0.473 | **21130.414** | 10000 | 10000 | 10000 |
-| 10000 | 2 | 0.494 | **20232.372** | 10000 | 10000 | 10000 |
+| 1000 | 0 | 0.045 | **22471.068** | 1000 | 1000 | 1000 |
+| 1000 | 1 | 0.044 | **22600.743** | 1000 | 1000 | 1000 |
+| 1000 | 2 | 0.040 | **25208.469** | 1000 | 1000 | 1000 |
+| 10000 | 0 | 0.523 | **19128.719** | 10000 | 10000 | 10000 |
+| 10000 | 1 | 0.557 | **17963.156** | 10000 | 10000 | 10000 |
+| 10000 | 2 | 0.583 | **17159.196** | 10000 | 10000 | 10000 |
 
 ### `recurring-scale`: scheduler poll cost for persisted not-due recurring rows
 
@@ -80,12 +80,12 @@ Generated: 2026-11-15T14:12:33.585496+00:00
 
 | size | run | **duration_seconds** | rows_per_second | query_count | fired_count | recurring_task_count |
 |---|---|---|---|---|---|---|
-| 1000 | 0 | **0.001** | 1069280.851 | 1 | 0 | 1000 |
-| 1000 | 1 | **0.001** | 1164144.364 | 1 | 0 | 1000 |
-| 1000 | 2 | **0.001** | 1092797.063 | 1 | 0 | 1000 |
-| 10000 | 0 | **0.002** | 5810433.431 | 1 | 0 | 10000 |
-| 10000 | 1 | **0.001** | 6833714.544 | 1 | 0 | 10000 |
-| 10000 | 2 | **0.003** | 3537944.436 | 1 | 0 | 10000 |
+| 1000 | 0 | **0.001** | 1142912.001 | 1 | 0 | 1000 |
+| 1000 | 1 | **0.001** | 1251760.287 | 1 | 0 | 1000 |
+| 1000 | 2 | **0.001** | 1242686.983 | 1 | 0 | 1000 |
+| 10000 | 0 | **0.002** | 5694897.169 | 1 | 0 | 10000 |
+| 10000 | 1 | **0.001** | 7592778.083 | 1 | 0 | 10000 |
+| 10000 | 2 | **0.002** | 6427421.063 | 1 | 0 | 10000 |
 
 ### `worker-drain`: async supervisor drain throughput for no-op ready jobs
 
@@ -96,12 +96,60 @@ Generated: 2026-11-15T14:12:33.585496+00:00
 
 | size | run | duration_seconds | **jobs_per_second** | finished_count | ready_count | claimed_count | completed_count | job_count | preserve_finished_jobs | runner_count |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1000 | 0 | 0.318 | **3147.269** | 1000 | 0 | 0 | 1000 | 1000 | True | 4 |
-| 1000 | 1 | 0.321 | **3112.783** | 1000 | 0 | 0 | 1000 | 1000 | True | 4 |
-| 1000 | 2 | 0.338 | **2956.712** | 1000 | 0 | 0 | 1000 | 1000 | True | 4 |
-| 10000 | 0 | 2.413 | **4143.405** | 10000 | 0 | 0 | 10000 | 10000 | True | 4 |
-| 10000 | 1 | 2.446 | **4088.560** | 10000 | 0 | 0 | 10000 | 10000 | True | 4 |
-| 10000 | 2 | 2.506 | **3990.360** | 10000 | 0 | 0 | 10000 | 10000 | True | 4 |
+| 1000 | 0 | 0.322 | **3102.360** | 1000 | 0 | 0 | 1000 | 1000 | True | 4 |
+| 1000 | 1 | 0.351 | **2849.798** | 1000 | 0 | 0 | 1000 | 1000 | True | 4 |
+| 1000 | 2 | 0.358 | **2793.208** | 1000 | 0 | 0 | 1000 | 1000 | True | 4 |
+| 10000 | 0 | 2.795 | **3577.874** | 10000 | 0 | 0 | 10000 | 10000 | True | 4 |
+| 10000 | 1 | 2.789 | **3585.743** | 10000 | 0 | 0 | 10000 | 10000 | True | 4 |
+| 10000 | 2 | 2.791 | **3582.816** | 10000 | 0 | 0 | 10000 | 10000 | True | 4 |
+
+### `default-worker-drain`: `manage.py dj_queue` drain throughput with every option at its default
+
+- key metric: **`jobs_per_second`** - no-op job throughput of an unconfigured project; higher is better
+- healthy local baseline: `>= 200 jobs/sec` with three worker threads that reconnect for each job
+- use case: what a project gets before anyone tunes it
+- mechanics: runs the command in fork mode with empty `OPTIONS` and `CONN_MAX_AGE = 0`, and measures from the first finished job to the last
+
+| size | run | duration_seconds | **jobs_per_second** | finished_count |
+|---|---|---|---|---|
+| 1000 | 0 | 2.913 | **343.336** | 1000 |
+| 1000 | 1 | 2.956 | **338.315** | 1000 |
+| 1000 | 2 | 2.923 | **342.105** | 1000 |
+| 10000 | 0 | 29.798 | **335.588** | 10000 |
+| 10000 | 1 | 30.500 | **327.864** | 10000 |
+| 10000 | 2 | 30.084 | **332.402** | 10000 |
+
+### `default-pickup-latency`: time from enqueue to start on an idle runtime with default options
+
+- key metric: **`latency_p95_ms`** - wait before a worker claims a job; lower is better
+- healthy local baseline: `<= 50 ms` p95 with notifications, `<= 150 ms` with polling alone
+- use case: jobs that a person waits for, such as an export or a confirmation email
+- mechanics: enqueues up to 100 jobs, one every 130 ms, and compares each job's `started_at` with its `created_at`
+
+| size | run | **latency_p95_ms** | latency_mean_ms | latency_p50_ms | latency_p99_ms | sample_count |
+|---|---|---|---|---|---|---|
+| 1000 | 0 | **15.733** | 12.294 | 12.498 | 19.466 | 100 |
+| 1000 | 1 | **15.050** | 12.125 | 12.682 | 16.847 | 100 |
+| 1000 | 2 | **14.240** | 12.310 | 12.669 | 17.091 | 100 |
+| 10000 | 0 | **14.418** | 12.237 | 12.545 | 15.640 | 100 |
+| 10000 | 1 | **14.611** | 12.255 | 12.803 | 16.619 | 100 |
+| 10000 | 2 | **15.060** | 12.093 | 12.393 | 17.485 | 100 |
+
+### `coroutine-drain`: one coroutine worker with tasks that wait 100 ms for I/O
+
+- key metric: **`jobs_per_second`** - throughput of 200 coroutines in one process; higher is better
+- healthy local baseline: `>= 300 jobs/sec`, where 8 threads reach at most 80
+- use case: webhooks, API calls, and other work that mostly waits
+- mechanics: runs the command with `coroutines` set to 200 and drains `async def` tasks
+
+| size | run | duration_seconds | **jobs_per_second** | finished_count |
+|---|---|---|---|---|
+| 1000 | 0 | 0.847 | **1181.287** | 1000 |
+| 1000 | 1 | 0.790 | **1266.167** | 1000 |
+| 1000 | 2 | 0.766 | **1305.706** | 1000 |
+| 10000 | 0 | 8.303 | **1204.343** | 10000 |
+| 10000 | 1 | 8.494 | **1177.294** | 10000 |
+| 10000 | 2 | 8.366 | **1195.253** | 10000 |
 
 ### `held-xmin-worker-drain`: PostgreSQL worker drain under a held repeatable-read snapshot
 
@@ -112,12 +160,12 @@ Generated: 2026-11-15T14:12:33.585496+00:00
 
 | size | run | duration_seconds | **jobs_per_second** | finished_count | ready_count | dead_tuples_before | dead_tuples_during | dead_tuples_after_release | relation_bytes_before | relation_bytes_during | relation_bytes_after_release | claimed_count | completed_count | held_xmin | job_count | live_tuples_after_release | live_tuples_before | live_tuples_during | preserve_finished_jobs | runner_count |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1000 | 0 | 0.382 | **2617.901** | 1000 | 0 | 88291 | 90291 | 90291 | 442368 | 2088960 | 2088960 | 0 | 1000 | True | 1000 | 45719 | 45719 | 45719 | True | 4 |
-| 1000 | 1 | 0.378 | **2647.964** | 1000 | 0 | 90291 | 90291 | 90291 | 442368 | 2129920 | 2129920 | 0 | 1000 | True | 1000 | 47724 | 45719 | 47724 | True | 4 |
-| 1000 | 2 | 0.328 | **3046.691** | 1000 | 0 | 90291 | 92291 | 92291 | 442368 | 2121728 | 2121728 | 0 | 1000 | True | 1000 | 47724 | 47724 | 47724 | True | 4 |
-| 10000 | 0 | 2.522 | **3964.375** | 10000 | 0 | 124026 | 144083 | 144083 | 442368 | 13508608 | 13508608 | 0 | 10000 | True | 10000 | 65979 | 55979 | 65979 | True | 4 |
-| 10000 | 1 | 2.504 | **3993.879** | 10000 | 0 | 144083 | 164154 | 164154 | 442368 | 13443072 | 13443072 | 0 | 10000 | True | 10000 | 75851 | 65979 | 75851 | True | 4 |
-| 10000 | 2 | 2.510 | **3983.293** | 10000 | 0 | 164154 | 184167 | 184167 | 442368 | 13492224 | 13492224 | 0 | 10000 | True | 10000 | 85838 | 75851 | 85838 | True | 4 |
+| 1000 | 0 | 0.337 | **2969.164** | 1000 | 0 | 44970 | 46970 | 46970 | 442368 | 2105344 | 2105344 | 0 | 1000 | True | 1000 | 32001 | 32001 | 32001 | True | 4 |
+| 1000 | 1 | 0.388 | **2576.207** | 1000 | 0 | 46970 | 48978 | 48978 | 442368 | 2088960 | 2088960 | 0 | 1000 | True | 1000 | 33000 | 32001 | 33000 | True | 4 |
+| 1000 | 2 | 0.355 | **2820.232** | 1000 | 0 | 48978 | 50978 | 50978 | 442368 | 2097152 | 2097152 | 0 | 1000 | True | 1000 | 32000 | 33000 | 32000 | True | 4 |
+| 10000 | 0 | 2.801 | **3570.135** | 10000 | 0 | 55311 | 74668 | 74668 | 442368 | 13918208 | 13918208 | 0 | 10000 | True | 10000 | 54736 | 44727 | 54736 | True | 4 |
+| 10000 | 1 | 2.800 | **3571.604** | 10000 | 0 | 74668 | 72555 | 72555 | 442368 | 13877248 | 13877248 | 0 | 10000 | True | 10000 | 64845 | 54736 | 64845 | True | 4 |
+| 10000 | 2 | 2.782 | **3594.292** | 10000 | 0 | 72555 | 92649 | 92649 | 442368 | 13811712 | 13811712 | 0 | 10000 | True | 10000 | 74756 | 64845 | 74756 | True | 4 |
 
 ### `concurrency-contention`: one hot concurrency key through enqueue, block, release, and unblock
 
@@ -128,12 +176,12 @@ Generated: 2026-11-15T14:12:33.585496+00:00
 
 | size | run | enqueue_jobs_per_second | enqueue_query_count | **drain_jobs_per_second** | drain_query_count | claim_query_count | execute_query_count | finished_count | drain_duration_seconds | enqueue_duration_seconds |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1000 | 0 | 286.997 | 3000 | **117.371** | 8001 | 5000 | 3001 | 1000 | 8.520 | 3.484 |
-| 1000 | 1 | 299.471 | 3000 | **116.304** | 8001 | 5000 | 3001 | 1000 | 8.598 | 3.339 |
-| 1000 | 2 | 306.189 | 3000 | **110.103** | 8001 | 5000 | 3001 | 1000 | 9.082 | 3.266 |
-| 10000 | 0 | 364.741 | 30000 | **131.381** | 80001 | 50000 | 30001 | 10000 | 76.114 | 27.417 |
-| 10000 | 1 | 354.223 | 30000 | **118.640** | 80001 | 50000 | 30001 | 10000 | 84.289 | 28.231 |
-| 10000 | 2 | 327.681 | 30000 | **144.579** | 80001 | 50000 | 30001 | 10000 | 69.166 | 30.518 |
+| 1000 | 0 | 286.557 | 3000 | **119.488** | 8001 | 5000 | 3001 | 1000 | 8.369 | 3.490 |
+| 1000 | 1 | 283.246 | 3000 | **131.269** | 8001 | 5000 | 3001 | 1000 | 7.618 | 3.531 |
+| 1000 | 2 | 306.221 | 3000 | **124.247** | 8001 | 5000 | 3001 | 1000 | 8.049 | 3.266 |
+| 10000 | 0 | 271.939 | 30000 | **118.521** | 80001 | 50000 | 30001 | 10000 | 84.374 | 36.773 |
+| 10000 | 1 | 260.177 | 30000 | **119.847** | 80001 | 50000 | 30001 | 10000 | 83.440 | 38.435 |
+| 10000 | 2 | 286.269 | 30000 | **116.172** | 80001 | 50000 | 30001 | 10000 | 86.080 | 34.932 |
 
 ### `runtime-hot-key-contention`: async runtime drain throughput for one hot concurrency key
 
@@ -144,12 +192,12 @@ Generated: 2026-11-15T14:12:33.585496+00:00
 
 | size | run | enqueue_jobs_per_second | **drain_jobs_per_second** | finished_count | ready_count | blocked_count | claimed_count | completed_count | drain_duration_seconds | enqueue_duration_seconds | job_count | preserve_finished_jobs | runner_count |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1000 | 0 | 595.602 | **193.068** | 1000 | 0 | 0 | 0 | 1000 | 5.180 | 1.679 | 1000 | True | 4 |
-| 1000 | 1 | 340.242 | **193.154** | 1000 | 0 | 0 | 0 | 1000 | 5.177 | 2.939 | 1000 | True | 4 |
-| 1000 | 2 | 341.207 | **230.350** | 1000 | 0 | 0 | 0 | 1000 | 4.341 | 2.931 | 1000 | True | 4 |
-| 10000 | 0 | 301.733 | **196.757** | 10000 | 0 | 0 | 0 | 10000 | 50.824 | 33.142 | 10000 | True | 4 |
-| 10000 | 1 | 297.780 | **125.548** | 10000 | 0 | 0 | 0 | 10000 | 79.651 | 33.582 | 10000 | True | 4 |
-| 10000 | 2 | 244.739 | **221.451** | 10000 | 0 | 0 | 0 | 10000 | 45.157 | 40.860 | 10000 | True | 4 |
+| 1000 | 0 | 334.286 | **109.853** | 1000 | 0 | 0 | 0 | 1000 | 9.103 | 2.991 | 1000 | True | 4 |
+| 1000 | 1 | 273.312 | **109.819** | 1000 | 0 | 0 | 0 | 1000 | 9.106 | 3.659 | 1000 | True | 4 |
+| 1000 | 2 | 283.185 | **112.417** | 1000 | 0 | 0 | 0 | 1000 | 8.895 | 3.531 | 1000 | True | 4 |
+| 10000 | 0 | 259.205 | **95.565** | 10000 | 0 | 0 | 0 | 10000 | 104.641 | 38.580 | 10000 | True | 4 |
+| 10000 | 1 | 265.451 | **98.048** | 10000 | 0 | 0 | 0 | 10000 | 101.990 | 37.672 | 10000 | True | 4 |
+| 10000 | 2 | 288.282 | **102.472** | 10000 | 0 | 0 | 0 | 10000 | 97.588 | 34.688 | 10000 | True | 4 |
 
 ### `ordered-selector-claim`: ordered exact-queue claiming and drain throughput
 
@@ -160,17 +208,17 @@ Generated: 2026-11-15T14:12:33.585496+00:00
 
 | size | run | duration_seconds | **jobs_per_second** | claim_duration_seconds | claim_query_count | execute_duration_seconds | execute_query_count | finished_count |
 |---|---|---|---|---|---|---|---|---|
-| 1000 | 0 | 2.396 | **417.441** | 1.229 | 1670 | 1.159 | 1000 | 1000 |
-| 1000 | 1 | 1.932 | **517.525** | 0.964 | 1670 | 0.963 | 1000 | 1000 |
-| 1000 | 2 | 3.085 | **324.184** | 1.535 | 1670 | 1.539 | 1000 | 1000 |
-| 10000 | 0 | 43.332 | **230.775** | 21.678 | 16670 | 21.507 | 10000 | 10000 |
-| 10000 | 1 | 39.849 | **250.947** | 19.903 | 16670 | 19.811 | 10000 | 10000 |
-| 10000 | 2 | 43.015 | **232.477** | 21.503 | 16670 | 21.368 | 10000 | 10000 |
+| 1000 | 0 | 5.413 | **184.743** | 2.492 | 1670 | 2.909 | 1000 | 1000 |
+| 1000 | 1 | 5.103 | **195.979** | 2.352 | 1670 | 2.738 | 1000 | 1000 |
+| 1000 | 2 | 5.151 | **194.129** | 2.332 | 1670 | 2.807 | 1000 | 1000 |
+| 10000 | 0 | 55.219 | **181.096** | 25.949 | 16670 | 29.138 | 10000 | 10000 |
+| 10000 | 1 | 58.034 | **172.312** | 26.372 | 16670 | 31.531 | 10000 | 10000 |
+| 10000 | 2 | 56.074 | **178.337** | 25.195 | 16670 | 30.750 | 10000 | 10000 |
 
 ## Reproduce
 
 ```bash
 docker compose up postgres -d
-bin/benchmark.py all --backend postgres --sizes 1000,10000 --warmups 1 --runs 3 --output benchmark-results/postgres-20261115T135209Z.jsonl --conn-max-age 60
-bin/benchmark.py report benchmark-results/postgres-20261115T135209Z.jsonl --output docs/benchmarks/postgres.md
+bin/benchmark.py all --backend postgres --sizes 1000,10000 --warmups 1 --runs 3 --output benchmark-results/postgres-20261223T130226Z.jsonl --conn-max-age 60
+bin/benchmark.py report benchmark-results/postgres-20261223T130226Z.jsonl --output docs/benchmarks/postgres.md
 ```

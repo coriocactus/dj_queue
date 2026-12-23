@@ -2,7 +2,7 @@
 
 > Median key metric on the 10k workload across PostgreSQL, MariaDB, MySQL, and SQLite.
 
-Generated: 2026-11-15T15:24:50.518814+00:00
+Generated: 2026-12-23T15:08:24.439235+00:00
 
 ## Metadata
 
@@ -10,13 +10,13 @@ Generated: 2026-11-15T15:24:50.518814+00:00
 |---|---|---|---|---|
 | database | `postgresql` | `mysql` | `mysql` | `sqlite` |
 | database name | `dj_queue_benchmark` | `dj_queue_benchmark` | `dj_queue_benchmark` | `benchmark-results/dj_queue_benchmark.sqlite3` |
-| database version | `PostgreSQL 18.6 (Debian 18.6-1.pgdg13+2) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit` | `12.3.3-MariaDB-ubu2404` | `9.7.4` | `3.54.1` |
-| Python | `3.14.10` | `3.14.10` | `3.14.10` | `3.14.10` |
+| database version | `PostgreSQL 19.0 (Debian 19.0-2.pgdg13+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit` | `12.3.4-MariaDB-ubu2404` | `9.7.4` | `3.54.1` |
+| Python | `3.15.2` | `3.15.2` | `3.15.2` | `3.15.2` |
 | Django | `6.1.3` | `6.1.3` | `6.1.3` | `6.1.3` |
-| dj_queue | `0.19.0` | `0.19.0` | `0.19.0` | `0.19.0` |
+| dj_queue | `0.20.0` | `0.20.0` | `0.20.0` | `0.20.0` |
 | platform | `macOS-27.2.1-arm64-arm-64bit-Mach-O` | `macOS-27.2.1-arm64-arm-64bit-Mach-O` | `macOS-27.2.1-arm64-arm-64bit-Mach-O` | `macOS-27.2.1-arm64-arm-64bit-Mach-O` |
 | machine | `arm64` | `arm64` | `arm64` | `arm64` |
-| revision | `bc700f093bc4` | `ce20c0fc737b` | `ce03924126a0` | `45d4035b87ee` |
+| revision | `c61d286999c9` | `3aa689bcaf39` | `a8fb52c166d1` | `21b384b5a589` |
 | workers | `4` | `4` | `4` | `1` |
 | worker threads | `8` | `8` | `8` | `1` |
 | preserve finished jobs | `True` | `True` | `True` | `True` |
@@ -31,6 +31,9 @@ Generated: 2026-11-15T15:24:50.518814+00:00
 | `scheduled-promotion` | `rows_per_second` | due scheduled-row promotion throughput; higher is better | `>= 6,000 rows/sec` for a 10k due-row promotion burst in under 2 seconds |
 | `recurring-scale` | `duration_seconds` | scheduler no-op poll duration over persisted not-due recurring rows; lower is better | `<= 0.025 seconds` for a no-op poll over 10k not-due schedules |
 | `worker-drain` | `jobs_per_second` | end-to-end ready-job drain throughput through the async runtime; higher is better | `>= 300 jobs/sec` for draining 10k no-op ready jobs in under 35 seconds |
+| `default-worker-drain` | `jobs_per_second` | no-op job throughput of an unconfigured project; higher is better | `>= 200 jobs/sec` with three worker threads that reconnect for each job |
+| `default-pickup-latency` | `latency_p95_ms` | wait before a worker claims a job; lower is better | `<= 50 ms` p95 with notifications, `<= 150 ms` with polling alone |
+| `coroutine-drain` | `jobs_per_second` | throughput of 200 coroutines in one process; higher is better | `>= 300 jobs/sec`, where 8 threads reach at most 80 |
 | `held-xmin-worker-drain` | `jobs_per_second` | end-to-end worker-drain throughput while a second connection pins xmin; higher is better | compare with `worker-drain` and watch dead tuples and relation bytes during the hold |
 | `concurrency-contention` | `drain_jobs_per_second` | serialized hot-key drain throughput after enqueue; higher is better | `>= 30 jobs/sec` for a 10k serialized hot-key drain in under 6 minutes |
 | `runtime-hot-key-contention` | `drain_jobs_per_second` | real worker-runtime hot-key drain throughput after enqueue; higher is better | `>= 30 jobs/sec` for a 10k hot-key runtime drain in under 6 minutes |
@@ -40,12 +43,15 @@ Generated: 2026-11-15T15:24:50.518814+00:00
 
 | scenario | key metric | postgres | mariadb | mysql | sqlite |
 |---|---|---|---|---|---|
-| `single-enqueue` | `latency_p95_ms` | 4.814 | 2.561 | 3.919 | 0.756 |
-| `bulk-enqueue` | `jobs_per_second` | 18196.222 | 11242.738 | 9134.323 | 18676.168 |
-| `scheduled-promotion` | `rows_per_second` | 20926.465 | 15160.257 | 13912.360 | 14136.061 |
-| `recurring-scale` | `duration_seconds` | 0.002 | 0.011 | 0.007 | 0.002 |
-| `worker-drain` | `jobs_per_second` | 4088.560 | 1994.578 | 1890.040 | 648.214 |
-| `held-xmin-worker-drain` | `jobs_per_second` | 3983.293 | not supported | not supported | not supported |
-| `concurrency-contention` | `drain_jobs_per_second` | 131.381 | 89.624 | 75.422 | not supported |
-| `runtime-hot-key-contention` | `drain_jobs_per_second` | 196.757 | 160.407 | 91.629 | not supported |
-| `ordered-selector-claim` | `jobs_per_second` | 232.477 | 273.868 | 240.317 | not supported |
+| `single-enqueue` | `latency_p95_ms` | 2.387 | 2.994 | 3.842 | 0.743 |
+| `bulk-enqueue` | `jobs_per_second` | 17003.943 | 10650.299 | 8543.859 | 17594.431 |
+| `scheduled-promotion` | `rows_per_second` | 17963.156 | 13947.452 | 12729.545 | 14718.037 |
+| `recurring-scale` | `duration_seconds` | 0.002 | 0.010 | 0.008 | 0.001 |
+| `worker-drain` | `jobs_per_second` | 3582.816 | 1951.873 | 1738.176 | 655.192 |
+| `default-worker-drain` | `jobs_per_second` | 332.402 | 260.470 | 245.412 | 490.298 |
+| `default-pickup-latency` | `latency_p95_ms` | 14.611 | 107.982 | 113.464 | 101.190 |
+| `coroutine-drain` | `jobs_per_second` | 1195.253 | 989.973 | 769.394 | 657.794 |
+| `held-xmin-worker-drain` | `jobs_per_second` | 3571.604 | not supported | not supported | not supported |
+| `concurrency-contention` | `drain_jobs_per_second` | 118.521 | 50.337 | 49.844 | not supported |
+| `runtime-hot-key-contention` | `drain_jobs_per_second` | 98.048 | 76.843 | 59.661 | not supported |
+| `ordered-selector-claim` | `jobs_per_second` | 178.337 | 121.235 | 120.110 | not supported |
