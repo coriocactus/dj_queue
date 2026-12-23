@@ -1,3 +1,5 @@
+"""Tests for PostgreSQL LISTEN/NOTIFY worker wakeups."""
+
 import json
 import threading
 import time
@@ -7,6 +9,7 @@ from django.db import connections
 
 from dj_queue.config import WorkerConfig, load_backend_config
 from dj_queue.models import Job
+from dj_queue.operations.queues import pause_queue, resume_queue
 from dj_queue.runtime.notify import (
   NoopWakeupBackend,
   NotifyWakeupBackend,
@@ -78,6 +81,38 @@ def test_enqueue_ready_job_sends_ready_notify(monkeypatch):
   assert channel == "dj_queue_ready"
   assert json.loads(payload) == ["default"]
   assert backend_alias == "default"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_resuming_a_queue_sends_ready_notify(monkeypatch):
+  seen = []
+  monkeypatch.setattr(
+    "dj_queue.runtime.notify._notify",
+    lambda channel, payload, *, config: seen.append(json.loads(payload)),
+  )
+  pause_queue("reports")
+
+  resume_queue("reports")
+
+  assert seen == [["reports"]]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_enqueue_notifies_when_the_caller_manages_the_transaction():
+  config = load_backend_config()
+  received = threading.Event()
+  backend = NotifyWakeupBackend(queues=("*",), wake_up=received.set, config=config)
+  backend.start()
+  connection = connections["default"]
+  connection.set_autocommit(False)
+  try:
+    echo.enqueue("by hand")
+    assert received.wait(timeout=0.3) is False
+    connection.commit()
+    assert received.wait(timeout=5) is True
+  finally:
+    connection.set_autocommit(True)
+    backend.stop()
 
 
 @pytest.mark.django_db(transaction=True)

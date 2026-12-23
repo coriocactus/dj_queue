@@ -111,7 +111,7 @@ def test_ready_notification_skips_on_commit_when_listen_notify_disabled(monkeypa
   config = BackendConfig(listen_notify=False)
   monkeypatch.setattr("dj_queue.wakeup.supports_listen_notify", lambda alias: True)
   monkeypatch.setattr(
-    "dj_queue.wakeup.transaction.on_commit",
+    "dj_queue.wakeup.run_on_commit",
     lambda func, *, using: on_commit_calls.append((func, using)),
   )
 
@@ -126,7 +126,7 @@ def test_ready_notification_skips_on_commit_without_notify_support(monkeypatch):
   config = BackendConfig(listen_notify=True)
   monkeypatch.setattr("dj_queue.wakeup.supports_listen_notify", lambda alias: False)
   monkeypatch.setattr(
-    "dj_queue.wakeup.transaction.on_commit",
+    "dj_queue.wakeup.run_on_commit",
     lambda func, *, using: on_commit_calls.append((func, using)),
   )
 

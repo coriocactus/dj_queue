@@ -147,13 +147,7 @@ def test_enqueued_waits_for_commit(sent):
   assert names(sent) == ["enqueued"]
 
 
-def test_enqueued_is_sent_when_the_caller_manages_transactions(sent, settings):
-  settings.TASKS = {
-    "default": {
-      "BACKEND": "dj_queue.backend.DjQueueBackend",
-      "OPTIONS": {"listen_notify": False},
-    }
-  }
+def test_enqueued_is_sent_when_the_caller_manages_transactions(sent):
   connection.set_autocommit(False)
   try:
     echo.enqueue(1)

@@ -1,3 +1,5 @@
+"""Pauses and resumes queues."""
+
 from django.db import transaction
 from django.db.models import Case, DateTimeField, DurationField, ExpressionWrapper, F, Value, When
 from django.utils import timezone
@@ -5,6 +7,7 @@ from django.utils import timezone
 from dj_queue.config import resolve_backend_config
 from dj_queue.log import log_event
 from dj_queue.models import Pause, ReadyExecution
+from dj_queue.wakeup import notify_ready_queues_on_commit
 
 
 def pause_queue(queue_name, *, backend_alias="default", config=None):
@@ -26,7 +29,8 @@ def pause_queue(queue_name, *, backend_alias="default", config=None):
 
 
 def resume_queue(queue_name, *, backend_alias="default", resumed_at=None, config=None):
-  alias = resolve_backend_config(backend_alias, config).database_alias
+  config = resolve_backend_config(backend_alias, config)
+  alias = config.database_alias
   with transaction.atomic(using=alias):
     pause = (
       Pause.objects.using(alias)
@@ -62,5 +66,6 @@ def resume_queue(queue_name, *, backend_alias="default", resumed_at=None, config
       ),
     )
     pause.delete(using=alias)
+  notify_ready_queues_on_commit((queue_name,), config=config)
   log_event("queue.resumed", backend_alias=backend_alias, queue_name=queue_name)
   return True

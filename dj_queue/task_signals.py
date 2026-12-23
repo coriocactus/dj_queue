@@ -1,10 +1,10 @@
 """Sends Django's task signals when jobs are enqueued, started, and finished."""
 
-from django.db import connections, transaction
 from django.tasks import TaskResultStatus
 from django.tasks.signals import task_enqueued, task_finished, task_started
 from django.utils import timezone
 
+from dj_queue.db import run_on_commit
 from dj_queue.runtime.errors import handle_thread_error
 from dj_queue.task_results import task_result_for_execution, task_result_from_enqueued_job
 
@@ -23,7 +23,7 @@ def send_task_enqueued_on_commit(enqueued, *, config):
         config=config,
       )
 
-  _on_commit(send, using=config.database_alias)
+  run_on_commit(send, using=config.database_alias)
 
 
 def send_task_started(job, *, task, claimed_job, config):
@@ -73,7 +73,7 @@ def send_tasks_failed_on_commit(failures, *, config, traceback_text=""):
     for job, error in failures:
       send_task_failed(job, error, traceback_text=traceback_text, config=config)
 
-  _on_commit(send, using=config.database_alias)
+  run_on_commit(send, using=config.database_alias)
 
 
 def _send(signal, build_result, *args, config, **kwargs):
@@ -85,12 +85,3 @@ def _send(signal, build_result, *args, config, **kwargs):
     return
   # the queue state is already stored, so a receiver error must not change the outcome
   signal.send_robust(sender, task_result=task_result)
-
-
-def _on_commit(send, *, using):
-  connection = connections[using]
-  if connection.in_atomic_block or connection.get_autocommit():
-    transaction.on_commit(send, using=using)
-  else:
-    # django refuses commit callbacks when the caller manages the transaction by hand
-    send()

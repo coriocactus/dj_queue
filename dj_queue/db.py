@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from django.core.exceptions import ImproperlyConfigured
-from django.db import DEFAULT_DB_ALIAS, connections
+from django.db import DEFAULT_DB_ALIAS, connections, transaction
 from django.db.utils import OperationalError
 
 from dj_queue.config import load_backend_config
@@ -130,6 +130,16 @@ def owns_transaction(using=DEFAULT_DB_ALIAS):
   """Whether an atomic block opened now is a complete transaction, not part of a caller's."""
   connection = connections[using]
   return not connection.in_atomic_block and connection.get_autocommit()
+
+
+def run_on_commit(callback, *, using):
+  """Run a callback once the current transaction commits, or now when that cannot be known."""
+  connection = connections[using]
+  if connection.in_atomic_block or connection.get_autocommit():
+    transaction.on_commit(callback, using=using)
+  else:
+    # django refuses commit callbacks when the caller manages the transaction by hand
+    callback()
 
 
 def retry_transient_database_errors(operation, *, using=DEFAULT_DB_ALIAS):
