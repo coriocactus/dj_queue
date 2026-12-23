@@ -31,6 +31,7 @@ from dj_queue.queue_selectors import (
   selectors_match_all,
 )
 from dj_queue.sql import backend_sql
+from dj_queue.task_results import attempt_worker_ids
 from dj_queue.wakeup import notify_ready_queues_on_commit
 
 
@@ -188,7 +189,6 @@ def _claim_ready_jobs_once(
     jobs = [row.job for row in ready_rows]
 
     claimed_at = timezone.now()
-    worker_ids = (process.name,) if process is not None else ()
     if claimed_insert_checks_conflicts:
       created_job_ids = backend_sql(alias).consume_ready_and_create_claimed_executions(
         alias,
@@ -217,7 +217,12 @@ def _claim_ready_jobs_once(
 
   process_id = process.pk if process is not None else None
   return [
-    ClaimedJob(job=job, claimed_at=claimed_at, worker_ids=worker_ids, process_id=process_id)
+    ClaimedJob(
+      job=job,
+      claimed_at=claimed_at,
+      worker_ids=attempt_worker_ids(job, process),
+      process_id=process_id,
+    )
     for job in jobs
   ]
 

@@ -31,7 +31,7 @@ from dj_queue.operations.state_rows import (
 )
 from dj_queue.sql import backend_sql
 from dj_queue.sql import common as sql_common
-from dj_queue.task_results import task_result_for_claimed_job
+from dj_queue.task_results import attempt_worker_ids, task_result_for_claimed_job
 from dj_queue.task_signals import send_task_failed, send_task_started, send_task_succeeded
 
 
@@ -108,6 +108,7 @@ def _execution_failure_outcome(job, error, *, task, failure_kind, config):
 def complete_claimed_job(job, return_value, *, config, task=None):
   alias = config.database_alias
   claimed_job, job = _split_claim(job, config=config)
+  job = _with_attempt(job, claimed_job)
   statement_is_transaction = (
     config.preserve_finished_jobs
     and not job.concurrency_key
@@ -172,10 +173,14 @@ def fail_claimed_job(
 ):
   alias = config.database_alias
   claimed_job, job = _split_claim(job, config=config)
+  job = _with_attempt(job, claimed_job)
 
   def fail_transition():
     with transaction.atomic(using=alias):
       _delete_claimed_execution(alias, job.id)
+      Job.objects.using(alias).filter(pk=job.pk).update(
+        worker_ids=job.worker_ids, started_at=job.started_at, updated_at=timezone.now()
+      )
       _ensure_no_other_execution_state(alias, job, ignored_models=(ClaimedExecution,))
       _failed_execution_row(job, error, traceback_text=traceback_text).save(using=alias)
 
@@ -220,7 +225,7 @@ def _load_claimed_job(job_id, *, config):
   return ClaimedJob(
     job=claimed.job,
     claimed_at=claimed.created_at,
-    worker_ids=(claimed.process.name,) if claimed.process is not None else (),
+    worker_ids=attempt_worker_ids(claimed.job, claimed.process),
     process_id=claimed.process_id,
   )
 
@@ -229,6 +234,17 @@ def _split_claim(job, *, config):
   if isinstance(job, ClaimedJob):
     return job, _resolve_claimed_job(job.job, config=config)
   return None, _resolve_claimed_job(job, config=config)
+
+
+def _with_attempt(job, claimed_job):
+  attempted = copy(job)
+  if claimed_job is None:
+    attempted.worker_ids = list(attempt_worker_ids(job, None))
+    attempted.started_at = None
+  else:
+    attempted.worker_ids = list(claimed_job.worker_ids)
+    attempted.started_at = claimed_job.claimed_at
+  return attempted
 
 
 def _resolve_claimed_job(job, *, config):

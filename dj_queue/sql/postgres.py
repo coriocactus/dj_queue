@@ -1,3 +1,5 @@
+"""SQL statements that need PostgreSQL features."""
+
 from datetime import timedelta
 
 from django.db import connections
@@ -326,6 +328,8 @@ def delete_claimed_and_finish_job_if_no_execution_state(alias, job, return_value
   finished_at_column = quote(Job._meta.get_field("finished_at").column)
   return_value_column = quote(Job._meta.get_field("return_value").column)
   updated_at_column = quote(Job._meta.get_field("updated_at").column)
+  worker_ids_column = quote(Job._meta.get_field("worker_ids").column)
+  started_at_column = quote(Job._meta.get_field("started_at").column)
   # every table is read by the job id as a constant, so no plan depends on join order
   state_checks = state_absence_checks_sql(
     state_models_except(ClaimedExecution),
@@ -339,6 +343,10 @@ def delete_claimed_and_finish_job_if_no_execution_state(alias, job, return_value
   )
   prepared_return_value = Job._meta.get_field("return_value").get_db_prep_save(
     return_value,
+    connection=connection,
+  )
+  prepared_worker_ids = Job._meta.get_field("worker_ids").get_db_prep_save(
+    job.worker_ids,
     connection=connection,
   )
 
@@ -366,7 +374,9 @@ def delete_claimed_and_finish_job_if_no_execution_state(alias, job, return_value
         SET
           {finished_at_column} = %(finished_at)s,
           {return_value_column} = %(return_value)s,
-          {updated_at_column} = %(finished_at)s
+          {updated_at_column} = %(finished_at)s,
+          {worker_ids_column} = %(worker_ids)s,
+          {started_at_column} = %(started_at)s
         WHERE {jobs_table}.{job_id_column} = %(job_id)s
           AND EXISTS (SELECT 1 FROM deleted_claim)
         RETURNING {jobs_table}.{job_id_column}
@@ -380,6 +390,8 @@ def delete_claimed_and_finish_job_if_no_execution_state(alias, job, return_value
         "backend_alias": job.backend_alias,
         "finished_at": finished_at,
         "return_value": prepared_return_value,
+        "worker_ids": prepared_worker_ids,
+        "started_at": job.started_at,
       },
     )
     return cursor.fetchone()

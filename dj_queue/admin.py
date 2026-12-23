@@ -473,6 +473,9 @@ class JobAdmin(HiddenSidebarAdminMixin, admin.ModelAdmin):
     "concurrency_limit",
     "concurrency_duration",
     "concurrency_on_conflict",
+    "attempts",
+    "worker_ids",
+    "started_at",
     "finished_at",
     "return_value",
     "created_at",
@@ -522,6 +525,10 @@ class JobAdmin(HiddenSidebarAdminMixin, admin.ModelAdmin):
   @admin.display(description="status", ordering="status_rank")
   def display_status(self, obj):
     return obj.status
+
+  @admin.display(description="attempts")
+  def attempts(self, obj):
+    return len(obj.worker_ids or ())
 
   @admin.display(description="queue name", ordering="queue_name")
   def queue_name_link(self, obj):

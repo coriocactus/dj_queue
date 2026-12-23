@@ -1,6 +1,7 @@
 """Fails the claims of workers that crashed, stopped responding, or disappeared."""
 
 from django.db import transaction
+from django.utils import timezone
 
 from dj_queue.db import locked_queryset
 from dj_queue.exceptions import exception_path
@@ -8,6 +9,7 @@ from dj_queue.log import event_logging_enabled, log_event
 from dj_queue.models import (
   ClaimedExecution,
   FailedExecution,
+  Job,
   Process,
 )
 from dj_queue.operations.concurrency import (
@@ -18,6 +20,7 @@ from dj_queue.operations.state_rows import (
   _ensure_job_ids_have_no_other_execution_state,
   _failed_execution_row,
 )
+from dj_queue.task_results import attempt_worker_ids
 from dj_queue.task_signals import send_tasks_failed_on_commit
 
 
@@ -34,7 +37,7 @@ def fail_orphaned_claimed_jobs(error, *, config, traceback_text="", batch_size=5
       )[:batch_size]
     )
     return _fail_claimed_jobs(
-      [claimed.job for claimed in claimed_rows],
+      _jobs_with_attempt(claimed_rows, None),
       error,
       traceback_text=traceback_text,
       config=config,
@@ -53,12 +56,10 @@ def fail_claimed_jobs_for_process(
     return []
 
   alias = config.database_alias
-  jobs = [
-    claimed.job
-    for claimed in (
-      ClaimedExecution.objects.using(alias).select_related("job").filter(process_id=process.id)
-    )
-  ]
+  claimed_rows = (
+    ClaimedExecution.objects.using(alias).select_related("job").filter(process_id=process.id)
+  )
+  jobs = _jobs_with_attempt(claimed_rows, process)
   failed_jobs = _fail_claimed_jobs(jobs, error, traceback_text=traceback_text, config=config)
   if delete_process:
     process.delete(using=alias)
@@ -123,7 +124,7 @@ def prune_stale_processes(
         .filter(process_id=process.id)
         .order_by("id")[:remaining]
       )
-      jobs = [claimed.job for claimed in claimed_rows]
+      jobs = _jobs_with_attempt(claimed_rows, process)
       deleted, _ = (
         Process.objects.using(alias)
         .filter(
@@ -142,6 +143,18 @@ def prune_stale_processes(
       if remaining == 0:
         break
     return pruned_processes
+
+
+def _jobs_with_attempt(claimed_rows, process):
+  now = timezone.now()
+  jobs = []
+  for claimed in claimed_rows:
+    job = claimed.job
+    job.worker_ids = list(attempt_worker_ids(job, process))
+    job.started_at = claimed.created_at
+    job.updated_at = now
+    jobs.append(job)
+  return jobs
 
 
 def _fail_claimed_jobs(jobs, error, *, traceback_text, config):
@@ -167,6 +180,7 @@ def _fail_claimed_jobs(jobs, error, *, traceback_text, config):
       job_ids,
       ignored_models=(ClaimedExecution,),
     )
+    Job.objects.using(alias).bulk_update(jobs, ["worker_ids", "started_at", "updated_at"])
     FailedExecution.objects.using(alias).bulk_create(
       [_failed_execution_row(job, error, traceback_text=traceback_text) for job in jobs]
     )

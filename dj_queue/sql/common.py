@@ -1,3 +1,5 @@
+"""SQL statements that every supported database shares."""
+
 from django.db import connections
 
 from dj_queue.models import (
@@ -139,6 +141,8 @@ def finish_job_if_no_execution_state(alias, job, return_value, *, finished_at):
   finished_at_column = quote(Job._meta.get_field("finished_at").column)
   return_value_column = quote(Job._meta.get_field("return_value").column)
   updated_at_column = quote(Job._meta.get_field("updated_at").column)
+  worker_ids_column = quote(Job._meta.get_field("worker_ids").column)
+  started_at_column = quote(Job._meta.get_field("started_at").column)
   state_checks = state_absence_checks_sql(
     state_models_except(ClaimedExecution),
     quote=quote,
@@ -153,6 +157,10 @@ def finish_job_if_no_execution_state(alias, job, return_value, *, finished_at):
     return_value,
     connection=connection,
   )
+  prepared_worker_ids = Job._meta.get_field("worker_ids").get_db_prep_save(
+    job.worker_ids,
+    connection=connection,
+  )
 
   with connection.cursor() as cursor:
     cursor.execute(
@@ -161,12 +169,22 @@ def finish_job_if_no_execution_state(alias, job, return_value, *, finished_at):
       SET
         {finished_at_column} = %s,
         {return_value_column} = %s,
-        {updated_at_column} = %s
+        {updated_at_column} = %s,
+        {worker_ids_column} = %s,
+        {started_at_column} = %s
       WHERE
         {jobs_table}.{job_id_column} = %s
         AND {jobs_table}.{backend_alias_column} = %s
         AND {state_checks}
       """,
-      [finished_at, prepared_return_value, finished_at, job_id, job.backend_alias],
+      [
+        finished_at,
+        prepared_return_value,
+        finished_at,
+        prepared_worker_ids,
+        job.started_at,
+        job_id,
+        job.backend_alias,
+      ],
     )
     return cursor.rowcount

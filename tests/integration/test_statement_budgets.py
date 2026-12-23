@@ -1,3 +1,5 @@
+"""Pins the number of statements that each hot operation sends."""
+
 from dataclasses import replace
 
 import pytest
@@ -27,8 +29,8 @@ EXPECTED_STATEMENTS = {
   "complete keyed": {"postgres": 3, "mysql": 6, "mariadb": 6, "sqlite": 6},
   "complete unretained": {"postgres": 3, "mysql": 3, "mariadb": 3, "sqlite": 3},
   "complete unretained keyed": {"postgres": 5, "mysql": 7, "mariadb": 7, "sqlite": 7},
-  "fail": {"postgres": 3, "mysql": 3, "mariadb": 3, "sqlite": 3},
-  "fail keyed": {"postgres": 5, "mysql": 7, "mariadb": 7, "sqlite": 7},
+  "fail": {"postgres": 4, "mysql": 4, "mariadb": 4, "sqlite": 4},
+  "fail keyed": {"postgres": 6, "mysql": 8, "mariadb": 8, "sqlite": 8},
 }
 
 TRANSACTION_CONTROL = ("BEGIN", "COMMIT", "SAVEPOINT", "RELEASE")

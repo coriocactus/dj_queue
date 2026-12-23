@@ -1,3 +1,5 @@
+"""Jobs and the execution-state rows that say where each job is."""
+
 import uuid
 from itertools import combinations
 
@@ -58,6 +60,9 @@ class Job(models.Model):
   concurrency_on_conflict = models.CharField(max_length=7, null=True, blank=True)
   finished_at = models.DateTimeField(null=True, blank=True)
   return_value = models.JSONField(null=True, blank=True)
+  # one worker name for each ended attempt, null on rows that have none
+  worker_ids = models.JSONField(null=True, blank=True)
+  started_at = models.DateTimeField(null=True, blank=True)
   created_at = models.DateTimeField(auto_now_add=True)
   updated_at = models.DateTimeField(auto_now=True)
 

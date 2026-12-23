@@ -6,16 +6,18 @@ from django.utils.module_loading import import_string
 
 from dj_queue.exceptions import DjQueueError, exception_path
 
+UNREGISTERED_WORKER_ID = "unregistered"
+
 
 def task_result_from_job(job):
   task = task_for_job(job)
 
   status = TaskResultStatus.READY
-  started_at = None
+  started_at = job.started_at
   finished_at = job.finished_at
-  last_attempted_at = None
+  last_attempted_at = job.started_at
   errors = []
-  worker_ids = []
+  worker_ids = job.worker_ids or ()
 
   if job.has_invalid_execution_state:
     status = TaskResultStatus.FAILED
@@ -29,7 +31,7 @@ def task_result_from_job(job):
   elif job.failed:
     status = TaskResultStatus.FAILED
     finished_at = job.failed_execution.created_at
-    last_attempted_at = job.failed_execution.created_at
+    last_attempted_at = job.started_at or job.failed_execution.created_at
     errors = [
       TaskError(
         exception_class_path=job.failed_execution.exception_class,
@@ -40,8 +42,7 @@ def task_result_from_job(job):
     status = TaskResultStatus.RUNNING
     started_at = job.claimed_execution.created_at
     last_attempted_at = job.claimed_execution.created_at
-    if job.claimed_execution.process_id is not None:
-      worker_ids = [job.claimed_execution.process.name]
+    worker_ids = attempt_worker_ids(job, job.claimed_execution.process)
   elif job.finished:
     status = TaskResultStatus.SUCCESSFUL
 
@@ -55,6 +56,12 @@ def task_result_from_job(job):
     errors=errors,
     worker_ids=worker_ids,
   )
+
+
+def attempt_worker_ids(job, process):
+  """Name the worker of every ended attempt, then the worker of the current one."""
+  name = UNREGISTERED_WORKER_ID if process is None else process.name
+  return (*(job.worker_ids or ()), name)
 
 
 def task_result_from_enqueued_job(job, task, *, successful=False):

@@ -1,3 +1,5 @@
+"""Tests for migrations that move data or rebuild tables."""
+
 from datetime import timedelta
 from uuid import uuid4
 
@@ -51,9 +53,10 @@ def test_migrate_drops_bridge_columns_by_table_rebuild(monkeypatch):
 
 @pytest.mark.django_db(transaction=True)
 def test_migrate_resolves_legacy_recurring_reservations():
+  # the current model knows columns that the old schema does not have
+  job = make_job()
   MigrationExecutor(connection).migrate([("dj_queue", "0021_remove_bridge_fields_from_state")])
   run_at = timezone.now().replace(microsecond=0)
-  job = make_job()
   intended_job_id = uuid4()
   with_job = RecurringExecution.objects.create(task_key="legacy", run_at=run_at, job=job)
   RecurringExecution.objects.create(task_key="legacy", run_at=run_at - timedelta(minutes=1))
