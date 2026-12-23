@@ -1,3 +1,5 @@
+"""Moves ready jobs to claimed for a worker, and unstarted claims back to ready."""
+
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -17,8 +19,10 @@ from dj_queue.exceptions import EnqueueError
 from dj_queue.log import event_logging_enabled, log_event
 from dj_queue.models import ClaimedExecution, Job, Pause, Process, ReadyExecution
 from dj_queue.operations.state_rows import (
+  _bulk_create_ready_executions,
   _consume_selected_rows,
   _job_ids_with_other_execution_state,
+  _ready_execution_row,
 )
 from dj_queue.queue_selectors import (
   filter_by_queue_selectors,
@@ -27,6 +31,7 @@ from dj_queue.queue_selectors import (
   selectors_match_all,
 )
 from dj_queue.sql import backend_sql
+from dj_queue.wakeup import notify_ready_queues_on_commit
 
 
 @dataclass(frozen=True)
@@ -72,6 +77,52 @@ def claim_ready_jobs(
         priority=claimed_job.job.priority,
       )
   return claimed_jobs
+
+
+def release_claimed_jobs(claimed_jobs, *, process, config):
+  """Return claims that the process still holds to ready, keeping their concurrency slots.
+
+  Only call this for jobs whose task code has not started.
+  """
+  alias = config.database_alias
+  backend_alias = config.backend_alias
+  job_ids = [claimed_job.job.id for claimed_job in claimed_jobs]
+
+  def release_transition():
+    now = timezone.now()
+    with transaction.atomic(using=alias):
+      # wait for a recovery that holds these claims instead of skipping its locks
+      held_rows = locked_queryset(
+        ClaimedExecution.objects.using(alias)
+        .select_related("job")
+        .filter(job_id__in=job_ids, process=process),
+        use_skip_locked=False,
+      )
+      released_rows = _consume_selected_rows(alias, ClaimedExecution, list(held_rows))
+      released_by_id = {row.job_id: row.job for row in released_rows}
+      jobs = [released_by_id[job_id] for job_id in job_ids if job_id in released_by_id]
+      _bulk_create_ready_executions(
+        alias,
+        [
+          _ready_execution_row(job, backend_alias=backend_alias, ready_at=now, created_at=now)
+          for job in jobs
+        ],
+        check_conflicts=True,
+      )
+      return jobs
+
+  jobs = retry_transient_database_errors(release_transition, using=alias)
+  notify_ready_queues_on_commit((job.queue_name for job in jobs), config=config)
+  if event_logging_enabled():
+    for job in jobs:
+      log_event(
+        "job.released",
+        backend_alias=backend_alias,
+        job_id=str(job.id),
+        queue_name=job.queue_name,
+        priority=job.priority,
+      )
+  return jobs
 
 
 def _claim_ready_jobs_once(

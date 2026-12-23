@@ -1,3 +1,5 @@
+"""Steps the real runtime by hand so seeded simulations are deterministic."""
+
 import logging
 import random
 from concurrent.futures import Future
@@ -84,7 +86,12 @@ class ManualWorkerPool:
   def submit(self, fn, *args, **kwargs):
     future = Future()
     self._running.append((future, fn, args, kwargs))
+    future.add_done_callback(self._discard)
     return future
+
+  def _discard(self, future):
+    # a cancelled future leaves without running
+    self._running = [entry for entry in self._running if entry[0] is not future]
 
   def run_one(self):
     if not self._running:
@@ -167,6 +174,7 @@ class RuntimeSimulation:
       self.complete_worker_task,
       self.crash_random_runner,
       self.prune_random_runner,
+      self.stop_random_worker,
       self.retry_random_failed_job,
       self.schedule_random_failed_job_retry,
       self.advance_time,
@@ -447,6 +455,23 @@ class RuntimeSimulation:
       }
     )
     self.recovered_failure_classes.update(observed_failure_classes)
+
+  def stop_random_worker(self):
+    workers = [runner for runner in self.supervisor.runners if runner.process_kind == "Worker"]
+    worker = self.rng.choice(workers)
+    held_job_ids = set(
+      ClaimedExecution.objects.filter(process=worker.process).values_list("job_id", flat=True)
+    )
+    logger.info(
+      "simulation seed=%s action=stop worker=%s held=%s", self.seed, worker.name, len(held_job_ids)
+    )
+
+    # no task has started between two steps, so the exit path returns every held job
+    worker.request_stop()
+    self._thread(worker).join()
+    assert ReadyExecution.objects.filter(job_id__in=held_job_ids).count() == len(held_job_ids)
+    self.supervisor.check_children()
+    self._assert_replaced(worker)
 
   def _crash_runner(self, runner):
     self.crash_count += 1

@@ -296,8 +296,9 @@ Avoid combining multi-queue selector ordering with cross-queue priority expectat
 
 Standalone supervisors (`manage.py dj_queue` in `fork` or `async` mode) own OS signal handling:
 
-- `SIGTERM` and `SIGINT` request graceful shutdown, stop new claims, wait up to `shutdown_timeout` seconds (shared across all supervised runners), deregister process rows, release `supervisor_pidfile`, and exit with status `0`.
+- `SIGTERM` and `SIGINT` request graceful shutdown, stop new claims, return claimed jobs that have not started to `ready`, wait up to `shutdown_timeout` seconds (shared across all supervised runners), deregister process rows, release `supervisor_pidfile`, and exit with status `0`.
 - At the `shutdown_timeout` deadline, `ForkSupervisor` sends `SIGKILL` to remaining child processes and fails their claimed jobs with `ProcessExitError`. In `async` and embedded modes, worker threads cannot be forcibly terminated; a worker that exceeds `shutdown_timeout` sets `shutdown_state="draining"` in `Process.metadata`, continues heartbeating until in-flight threads finish, and then deletes its process row.
+- A job that is still running at the deadline fails, because it may have had side effects. Set `shutdown_timeout` above your longest normal task, and give your process manager a longer stop timeout than that. A worker that crashes or is killed cannot return its claims, so they all fail.
 - `SIGQUIT` sets `shutdown_timeout` to `0`, runs process-row and pidfile cleanup (`SIGKILL` to remaining `fork` children; waits for active job threads in `async` mode), and exits with status `1`.
 - Unrequested supervisor termination (such as an unhandled supervisor poll failure or a pruned supervisor row) exits with status `1`.
 
@@ -636,6 +637,7 @@ urlpatterns = [
 | `job.enqueued` | `INFO` | `backend_alias`, `job_id`, `task_path`, `queue_name`, `priority` | Single job enqueued. |
 | `jobs.enqueued` | `INFO` | `backend_alias`, `job_count`, `ready_count`, `scheduled_count`, `blocked_count`, `discarded_count` | Bulk batch enqueued via `enqueue_all()`. |
 | `job.claimed` | `INFO` | `backend_alias`, `job_id`, `queue_name`, `priority` | Ready job claimed by a worker. |
+| `job.released` | `INFO` | `backend_alias`, `job_id`, `queue_name`, `priority` | Claimed job returned to `ready` by a stopping worker before its task started. |
 | `job.executed` | `INFO` | `backend_alias`, `job_id`, `status` | Claimed job completed (`status="success"`). |
 | `job.failed` | `INFO` | `backend_alias`, `job_id`, `exception_class`, `message`, optional `failure_kind` | Job marked failed from task import/execution/serialization, dispatch policy, or process recovery. |
 | `job.retried` | `INFO` | `backend_alias`, `job_id`, `queue_name`, `priority` | Failed job redispatched immediately or via due `retry_at`. |

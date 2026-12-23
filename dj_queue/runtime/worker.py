@@ -1,3 +1,5 @@
+"""The worker runner, which claims ready jobs and executes them in a thread pool."""
+
 import threading
 import time
 import traceback
@@ -6,7 +8,7 @@ from django.utils import timezone
 
 from dj_queue.exceptions import ProcessExitError
 from dj_queue.models import Process
-from dj_queue.operations.claiming import claim_ready_jobs
+from dj_queue.operations.claiming import claim_ready_jobs, release_claimed_jobs
 from dj_queue.operations.execution import execute_claimed_job, fail_claimed_job
 from dj_queue.runtime.base import BaseRunner, _process_write_context, app_executor, sqlite_retry
 from dj_queue.runtime.errors import handle_thread_error
@@ -21,6 +23,7 @@ class Worker(BaseRunner):
   def __init__(self, config, *, pool=None, wakeup_backend=None, **kwargs):
     super().__init__(config, **kwargs)
     self.pool = pool or WorkerPool(config.threads, wake_up=self.sleeper.wake_up)
+    self._submitted_jobs = {}
     self.wakeup_backend = wakeup_backend or build_wakeup_backend(
       queues=config.queues,
       wake_up=self.sleeper.wake_up,
@@ -59,9 +62,8 @@ class Worker(BaseRunner):
       except Exception as exc:
         self._handle_submit_error(claimed_job, exc)
         continue
-      future.add_done_callback(
-        lambda future, claimed_job=claimed_job: self._handle_future(future, claimed_job)
-      )
+      self._submitted_jobs[future] = claimed_job
+      future.add_done_callback(self._handle_future)
       submitted_jobs.append(claimed_job)
     return submitted_jobs
 
@@ -93,6 +95,7 @@ class Worker(BaseRunner):
       return
 
     self.wakeup_backend.stop(timeout=timeout)
+    self._release_unstarted_jobs(process)
     drained = self.pool.shutdown(max(deadline - time.monotonic(), 0), on_drained=finish)
     if drained:
       finish()
@@ -111,6 +114,20 @@ class Worker(BaseRunner):
   def _claim_limit(self, idle_capacity):
     prefetch_limit = self.config.threads * self.config.prefetch_multiplier
     return max(0, prefetch_limit - self.pool.in_flight)
+
+  def _release_unstarted_jobs(self, process):
+    # the executor never runs a future that it let us cancel
+    unstarted_jobs = [
+      claimed_job for future, claimed_job in self._submitted_jobs.copy().items() if future.cancel()
+    ]
+    if not unstarted_jobs:
+      return
+    try:
+      with app_executor():
+        release_claimed_jobs(unstarted_jobs, process=process, config=self.backend_config)
+    except Exception as error:
+      # recovery fails the claims once the process row is gone
+      handle_thread_error(error, context=f"{self.hook_prefix}.release", config=self.backend_config)
 
   def _mark_shutdown_draining(self, process, *, timeout):
     metadata = dict(process.metadata or {})
@@ -136,7 +153,10 @@ class Worker(BaseRunner):
         claimed_job, backend_alias=self.backend_alias, config=self.backend_config
       )
 
-  def _handle_future(self, future, claimed_job=None):
+  def _handle_future(self, future):
+    claimed_job = self._submitted_jobs.pop(future, None)
+    if future.cancelled():
+      return
     try:
       future.result()
     except Exception as exc:

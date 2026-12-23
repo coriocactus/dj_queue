@@ -1,3 +1,5 @@
+"""Tests for the worker runner: claiming, execution, and shutdown."""
+
 import threading
 import time
 from concurrent.futures import Future
@@ -452,8 +454,9 @@ def test_worker_fails_claimed_job_when_execution_future_raises():
   claimed_job = claim_ready_jobs(limit=1, process=worker.process)[0]
   future = Future()
   future.set_exception(RuntimeError("persist failed"))
+  worker._submitted_jobs[future] = claimed_job
 
-  worker._handle_future(future, claimed_job)
+  worker._handle_future(future)
 
   assert ClaimedExecution.objects.filter(job=job).exists() is False
   failed_execution = FailedExecution.objects.get(job=job)
@@ -754,6 +757,110 @@ def test_worker_graceful_shutdown_drains_pool():
   assert drained is True
   assert elapsed >= 0.04
   assert Process.objects.filter(name="worker-shutdown").exists() is False
+
+
+def make_prefetching_worker(name):
+  return Worker(
+    WorkerConfig(
+      queues=("*",), threads=1, processes=1, polling_interval=0.1, prefetch_multiplier=3
+    ),
+    name=name,
+    pid=12345,
+    hostname="localhost",
+    backend_config=load_backend_config(),
+  )
+
+
+def test_worker_stop_returns_unstarted_jobs_to_ready(caplog):
+  started = threading.Event()
+  release = threading.Event()
+  jobs = [make_ready_job(args=[index]) for index in range(3)]
+  worker = make_prefetching_worker("worker-releases")
+  worker.start()
+
+  def execute(claimed_job):
+    started.set()
+    release.wait(timeout=5)
+    execute_claimed_job(claimed_job)
+    connections.close_all()
+
+  worker._execute_job = execute
+  worker.poll_once()
+  assert started.wait(timeout=5)
+  try:
+    with caplog.at_level("INFO", logger="dj_queue"):
+      assert worker.stop(timeout=0.01) is False
+
+    assert [job.status for job in Job.objects.order_by("created_at")] == [
+      "claimed",
+      "ready",
+      "ready",
+    ]
+    released = [
+      record.dj_queue for record in caplog.records if record.getMessage() == "job.released"
+    ]
+    assert [event["job_id"] for event in released] == [str(job.id) for job in jobs[1:]]
+    # the running job keeps the process row until it finishes
+    assert Process.objects.get(name="worker-releases").metadata["active_jobs"] == 1
+  finally:
+    release.set()
+  wait_until(lambda: Process.objects.filter(name="worker-releases").exists() is False)
+  assert Job.objects.get(pk=jobs[0].pk).status == "finished"
+  assert FailedExecution.objects.exists() is False
+
+
+def test_worker_stop_leaves_claims_it_no_longer_owns():
+  started = threading.Event()
+  release = threading.Event()
+  jobs = [make_ready_job(args=[index]) for index in range(2)]
+  worker = make_prefetching_worker("worker-lost-claims")
+  other = make_worker(name="worker-new-owner")
+  worker.start()
+  other.start()
+  worker._execute_job = lambda _claimed_job: started.set() or release.wait(timeout=5)
+  worker.poll_once()
+  assert started.wait(timeout=5)
+  # recovery failed the job, and after a retry another worker claimed it
+  ClaimedExecution.objects.filter(job=jobs[1]).update(process=other.process)
+
+  try:
+    worker.stop(timeout=0.01)
+
+    assert ClaimedExecution.objects.get(job=jobs[1]).process == other.process
+    assert ReadyExecution.objects.exists() is False
+  finally:
+    release.set()
+  wait_until(lambda: worker.process is None)
+  other.stop()
+
+
+def test_worker_stop_reports_a_release_error_and_finishes(monkeypatch):
+  started = threading.Event()
+  release = threading.Event()
+  handled = []
+  monkeypatch.setattr(
+    "dj_queue.runtime.worker.handle_thread_error",
+    lambda error, **kwargs: handled.append((str(error), kwargs["context"])),
+  )
+
+  def database_unavailable(*_args, **_kwargs):
+    # the running job may only finish once the queued one is cancelled
+    release.set()
+    raise OperationalError("database unavailable")
+
+  monkeypatch.setattr("dj_queue.runtime.worker.release_claimed_jobs", database_unavailable)
+  for index in range(2):
+    make_ready_job(args=[index])
+  worker = make_prefetching_worker("worker-release-fails")
+  worker.start()
+  worker._execute_job = lambda _claimed_job: started.set() or release.wait(timeout=5)
+  worker.poll_once()
+  assert started.wait(timeout=5)
+
+  assert worker.stop(timeout=5) is True
+
+  assert handled == [("database unavailable", "worker.release")]
+  assert Process.objects.filter(name="worker-release-fails").exists() is False
 
 
 def test_worker_timeout_shutdown_keeps_process_until_work_finishes():
