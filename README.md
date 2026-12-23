@@ -302,7 +302,8 @@ A thread worker runs an `async def` task in one of its threads, which stays busy
 With tasks that wait 200 ms, 200 coroutines finished about 620 jobs/s in one process, and 8 threads finished 35.
 
 - Send only tasks that await their I/O to such a queue. A task that blocks without awaiting, such as a long calculation, stops every job in that worker.
-- Synchronous code in these tasks, including the ORM, runs in a thread and on a database connection of its own for each job, as in an async Django view. With many jobs that use the ORM, limit connections with Django's `pool` option or a lower `coroutines`.
+- Synchronous code in these tasks, including the ORM, runs in a thread and on a database connection of its own for each job, as in an async Django view. This does not apply to `sync_to_async(..., thread_sensitive=False)`, which shares threads between jobs. Close connections yourself in such code. With many jobs that use the ORM, limit connections with Django's `pool` option or a lower `coroutines`.
+- Child tasks that a job leaves running, for example with `asyncio.create_task()`, are cancelled when the job ends.
 - A coroutine worker claims a job only when it can start it, so `prefetch_multiplier` does not apply.
 - Upgrade every `dj_queue` process to 0.20.0 before you add the option. Older releases reject it.
 
@@ -1033,6 +1034,8 @@ CI runs the Django 6.0 floor versions alongside PostgreSQL 19, MySQL 9.7 and 26.
 ## Rolling upgrades
 
 `dj_queue` supports live queue reads and writes while a deployment rolls from release N−1 to N. N−1 can be any release from the previous minor line onward; skipping a minor release while writers are live, or running N−2 processes alongside N, is unsupported.
+
+Finish an upgrade before you use options or decorators that are new in release N. Processes that still run N−1 reject new options, and an N−1 scheduler does not know which failed jobs still wait for an automatic retry.
 
 Recommended deployment sequence:
 
