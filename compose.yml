@@ -1,3 +1,6 @@
+# Databases for the test and benchmark suites, shared by every checkout.
+name: dj_queue
+
 services:
   postgres:
     image: postgres:19
