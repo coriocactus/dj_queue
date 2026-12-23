@@ -1,3 +1,5 @@
+"""Tests for the Django task backend: enqueue, results, and dispatch."""
+
 import asyncio
 import copy
 import math
@@ -142,7 +144,8 @@ def test_enqueue_immediate_uses_fresh_ready_query_budget():
   with CaptureQueriesContext(connection) as ctx:
     echo.enqueue("ready")
 
-  assert len(ctx.captured_queries) == 4
+  # postgresql inserts both rows in one statement
+  assert len(ctx.captured_queries) == (3 if connection.vendor == "postgresql" else 4)
 
 
 @pytest.mark.django_db
@@ -291,7 +294,8 @@ def test_enqueue_retries_transient_database_deadlock(monkeypatch):
 
   monkeypatch.setattr(job_operations, "dispatch_job", dispatch_with_deadlock_once)
 
-  result = echo.enqueue("retried")
+  # a job with a concurrency key takes this path on every database
+  result = limited.enqueue(1, value="retried")
 
   assert calls == 2
   assert Job.objects.filter(pk=result.id).count() == 1

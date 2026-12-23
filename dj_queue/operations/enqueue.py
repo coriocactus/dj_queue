@@ -11,7 +11,11 @@ from django.db import transaction
 from django.utils import timezone
 
 from dj_queue.config import load_allowed_queues, resolve_backend_config
-from dj_queue.db import retry_transient_database_errors
+from dj_queue.db import (
+  database_capabilities,
+  owns_transaction,
+  retry_transient_database_errors,
+)
 from dj_queue.exceptions import EnqueueError
 from dj_queue.log import event_logging_enabled, log_event
 from dj_queue.models import (
@@ -27,7 +31,8 @@ from dj_queue.operations.dispatch import (
   dispatch_decision,
   dispatch_job,
 )
-from dj_queue.operations.state_rows import _bulk_create_ready_executions
+from dj_queue.operations.state_rows import _bulk_create_ready_executions, _ready_execution_row
+from dj_queue.sql import backend_sql
 from dj_queue.task_signals import send_task_enqueued_on_commit
 from dj_queue.wakeup import notify_ready_queues_on_commit
 
@@ -67,6 +72,10 @@ def enqueue_job_with_dispatch(
   alias = config.database_alias
 
   def enqueue_transition():
+    if database_capabilities(alias).backend_family == "postgresql":
+      job = _enqueue_ready_in_one_statement(submission, config=config)
+      if job is not None:
+        return job, DispatchOutcome.READY
     with transaction.atomic(using=alias):
       job = Job.objects.using(alias).create(**submission.fields)
       dispatch_outcome = dispatch_job(job, task=task, config=config)
@@ -90,6 +99,27 @@ def enqueue_job_with_dispatch(
     [(job, task, dispatch_outcome is DispatchOutcome.DISCARDED)], config=config
   )
   return job, dispatch_outcome
+
+
+def _enqueue_ready_in_one_statement(submission, *, config):
+  alias = config.database_alias
+  now = timezone.now()
+  job = Job(**submission.fields, created_at=now, updated_at=now)
+  if dispatch_decision(job, now=now, config=config).outcome is not DispatchOutcome.READY:
+    return None
+
+  ready_row = _ready_execution_row(
+    job, backend_alias=config.backend_alias, ready_at=now, created_at=now
+  )
+  if owns_transaction(alias):
+    backend_sql(alias).insert_job_and_ready_execution(alias, job, ready_row)
+  else:
+    # the savepoint keeps the caller's transaction usable after an error
+    with transaction.atomic(using=alias):
+      backend_sql(alias).insert_job_and_ready_execution(alias, job, ready_row)
+  job._state.adding = False
+  job._state.db = alias
+  return job
 
 
 def _prepare_submission(task, args, kwargs, *, validate, config, job_id=None):

@@ -1,3 +1,5 @@
+"""Tests that nested operations never retry inside a caller's transaction."""
+
 from datetime import timedelta
 from threading import Event, Thread
 from unittest.mock import Mock
@@ -30,9 +32,9 @@ def test_nested_enqueue_propagates_conflict_and_rolls_back_caller(monkeypatch):
   monkeypatch.setattr("dj_queue.wakeup.supports_listen_notify", lambda alias: True)
   monkeypatch.setattr("dj_queue.runtime.notify.notify_ready_queues", notifications)
   with pytest.raises(OperationalError), transaction.atomic():
-    echo.enqueue("caller write")
+    limited.enqueue(1, value="caller write")
     monkeypatch.setattr(enqueue, "dispatch_job", conflict_once)
-    echo.enqueue("nested write")
+    limited.enqueue(2, value="nested write")
 
   assert attempts == 1
   assert not Job.objects.exists()

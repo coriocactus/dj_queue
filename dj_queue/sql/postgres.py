@@ -1,8 +1,10 @@
 """SQL statements that need PostgreSQL features."""
 
 from datetime import timedelta
+from functools import cache
 
 from django.db import connections
+from django.db.models import NOT_PROVIDED
 
 from dj_queue.exceptions import EnqueueError
 from dj_queue.models import (
@@ -395,6 +397,39 @@ def delete_claimed_and_finish_job_if_no_execution_state(alias, job, return_value
       },
     )
     return cursor.fetchone()
+
+
+def insert_job_and_ready_execution(alias, job, ready_row):
+  connection = connections[alias]
+  params = [
+    field.get_db_prep_save(getattr(row, field.attname), connection=connection)
+    for row in (job, ready_row)
+    for field in _inserted_fields(type(row))
+  ]
+  with connection.cursor() as cursor:
+    cursor.execute(_insert_job_and_ready_execution_sql(), params)
+
+
+@cache
+def _insert_job_and_ready_execution_sql():
+  # the foreign key between the two rows is deferred, so their order does not matter
+  return f"WITH inserted_job AS ({_insert_sql(Job)} RETURNING 1) {_insert_sql(ReadyExecution)}"
+
+
+def _insert_sql(model):
+  fields = _inserted_fields(model)
+  columns = ", ".join(f'"{field.column}"' for field in fields)
+  placeholders = ", ".join(["%s"] * len(fields))
+  return f'INSERT INTO "{model._meta.db_table}" ({columns}) VALUES ({placeholders})'
+
+
+@cache
+def _inserted_fields(model):
+  return tuple(
+    field
+    for field in model._meta.concrete_fields
+    if not field.primary_key or field.default is not NOT_PROVIDED
+  )
 
 
 def connection_capacity(alias):

@@ -198,7 +198,7 @@ If any item in the batch fails validation, the entire batch raises `EnqueueError
 
 ### Transaction commit ordering
 
-`enqueue()` writes to the queue database immediately and returns a persisted `TaskResult`. It never defers writes implicitly or returns placeholder IDs. When a task reads rows written in an open database transaction, defer the enqueue until that transaction commits with `enqueue_on_commit()`:
+`enqueue()` writes to the queue database immediately and returns a persisted `TaskResult`. Use the [`task_enqueued` signal](#django-task-signals) to react to new jobs. Django's `post_save` signal does not fire for `Job` on every path. It never defers writes implicitly or returns placeholder IDs. When a task reads rows written in an open database transaction, defer the enqueue until that transaction commits with `enqueue_on_commit()`:
 
 ```python
 from django.db import transaction

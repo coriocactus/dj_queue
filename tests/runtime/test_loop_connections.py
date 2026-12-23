@@ -82,13 +82,12 @@ def test_idle_runtime_does_not_reconnect_for_every_poll():
   thread.start()
   try:
     wait_until(lambda: Process.objects.count() == 4)
-    wait_until(lambda: len(sessions() - before) >= 2)
-    seen = set()
+    # startup connections close, and the worker, dispatcher, and scheduler loops keep theirs
+    wait_until(lambda: len(sessions() - before) == 3)
+    kept = sessions() - before
     for _sample in range(30):
-      seen |= sessions() - before
       threading.Event().wait(0.02)
-    # one for the worker loop and one for the dispatcher loop, not one for each poll
-    assert len(seen) <= 3
+      assert sessions() - before <= kept
     echo.enqueue("still works")
   finally:
     supervisor.request_stop()
