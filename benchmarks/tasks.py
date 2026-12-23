@@ -1,3 +1,6 @@
+"""Tasks that the benchmarks enqueue."""
+
+import asyncio
 import time
 
 from django.tasks import task
@@ -20,6 +23,12 @@ def tiny_cpu(iterations=100):
 def tiny_sleep(seconds=0.001):
   time.sleep(seconds)
   return seconds
+
+
+@task
+async def wait_for_io(value=None, seconds=0.1):
+  await asyncio.sleep(seconds)
+  return value
 
 
 @task

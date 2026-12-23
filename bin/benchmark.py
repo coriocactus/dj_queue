@@ -1,4 +1,5 @@
 #!/usr/bin/env -S uv run --script
+"""Runs the benchmarks and renders their reports."""
 
 import argparse
 import os
@@ -12,6 +13,7 @@ from benchmarks.catalog import scenarios_for_backend
 from benchmarks.harness import (
   benchmark_result,
   default_output_path,
+  delayed_database,
   ensure_database_exists,
   environment_metadata,
   parse_sizes,
@@ -82,6 +84,12 @@ def add_run_options(parser, *, default_sizes):
     "--conn-max-age",
     type=int,
     help="Override benchmark database CONN_MAX_AGE in seconds.",
+  )
+  parser.add_argument(
+    "--network-delay-ms",
+    type=float,
+    default=0,
+    help="Add this many milliseconds to every round trip to the database server.",
   )
   parser.add_argument("--worker-count", type=int, help="Override benchmark worker count.")
   parser.add_argument("--worker-threads", type=int, help="Override threads per benchmark worker.")
@@ -171,6 +179,11 @@ def all_backend_command(backend, *, sizes, output_path):
 def run_benchmarks(args):
   validate_run_options(args)
   configure_environment(args)
+  with delayed_database(args.backend, args.network_delay_ms):
+    return run_scenarios(args)
+
+
+def run_scenarios(args):
   if args.create_db:
     ensure_database_exists(args.backend)
   django.setup()
@@ -235,6 +248,8 @@ def validate_run_options(args):
     raise ValueError("worker-threads must be positive")
   if args.conn_max_age is not None and args.conn_max_age < 0:
     raise ValueError("conn-max-age must be non-negative")
+  if args.network_delay_ms < 0:
+    raise ValueError("network-delay-ms must be non-negative")
 
 
 def run_metadata(args, *, sizes, output_path):
@@ -249,6 +264,7 @@ def run_metadata(args, *, sizes, output_path):
     "migrate": args.migrate,
     "reset_db": args.reset_db,
     "conn_max_age": args.conn_max_age,
+    "network_delay_ms": args.network_delay_ms,
     "worker_count": args.worker_count,
     "worker_threads": args.worker_threads,
     "preserve_finished_jobs": args.preserve_finished_jobs,

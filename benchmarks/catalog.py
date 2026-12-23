@@ -1,3 +1,5 @@
+"""What each benchmark scenario measures and where it runs."""
+
 SCENARIO_CONTEXT = {
   "single-enqueue": {
     "description": "one-by-one immediate enqueue latency and throughput",
@@ -65,6 +67,36 @@ SCENARIO_CONTEXT = {
       "seeds ready rows directly, starts `AsyncSupervisor`, and drains no-op jobs through "
       "worker claim, execution, completion, and finished-job retention"
     ),
+  },
+  "default-worker-drain": {
+    "description": "`manage.py dj_queue` drain throughput with every option at its default",
+    "key_metric": "jobs_per_second",
+    "key_metric_note": "no-op job throughput of an unconfigured project; higher is better",
+    "healthy_local_baseline": "`>= 200 jobs/sec` with three worker threads that reconnect for each job",
+    "use_case": "what a project gets before anyone tunes it",
+    "mechanics": (
+      "runs the command in fork mode with empty `OPTIONS` and `CONN_MAX_AGE = 0`, and measures "
+      "from the first finished job to the last"
+    ),
+  },
+  "default-pickup-latency": {
+    "description": "time from enqueue to start on an idle runtime with default options",
+    "key_metric": "latency_p95_ms",
+    "key_metric_note": "wait before a worker claims a job; lower is better",
+    "healthy_local_baseline": "`<= 50 ms` p95 with notifications, `<= 150 ms` with polling alone",
+    "use_case": "jobs that a person waits for, such as an export or a confirmation email",
+    "mechanics": (
+      "enqueues up to 100 jobs, one every 130 ms, and compares each job's `started_at` with its "
+      "`created_at`"
+    ),
+  },
+  "coroutine-drain": {
+    "description": "one coroutine worker with tasks that wait 100 ms for I/O",
+    "key_metric": "jobs_per_second",
+    "key_metric_note": "throughput of 200 coroutines in one process; higher is better",
+    "healthy_local_baseline": "`>= 300 jobs/sec`, where 8 threads reach at most 80",
+    "use_case": "webhooks, API calls, and other work that mostly waits",
+    "mechanics": "runs the command with `coroutines` set to 200 and drains `async def` tasks",
   },
   "held-xmin-worker-drain": {
     "description": "PostgreSQL worker drain under a held repeatable-read snapshot",

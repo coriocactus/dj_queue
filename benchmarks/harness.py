@@ -1,9 +1,12 @@
+"""Runs benchmark scenarios and records their results and environment."""
+
 import json
 import os
 import platform
 import statistics
 import subprocess
 import sys
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -24,6 +27,7 @@ from dj_queue.runtime.connection_budget import (
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 LOCAL_RESULTS_DIR = PROJECT_ROOT / "benchmark-results"
+DEFAULT_PORTS = {"postgres": "17432", "mysql": "17312", "mariadb": "17306"}
 
 
 class Timer:
@@ -85,6 +89,31 @@ def throughput(count, duration):
   if duration <= 0:
     return None
   return count / duration
+
+
+@contextmanager
+def delayed_database(backend, round_trip_ms):
+  """Send database traffic through a proxy that adds this much to every round trip."""
+  if not round_trip_ms:
+    yield
+    return
+  if backend == "sqlite":
+    raise ValueError("network-delay-ms needs a database server")
+  host = os.environ.get("BENCHMARK_DB_HOST", "127.0.0.1")
+  port = os.environ.get("BENCHMARK_DB_PORT", DEFAULT_PORTS[backend])
+  proxy = subprocess.Popen(
+    [sys.executable, "-m", "benchmarks.delay_proxy", host, port, str(round_trip_ms)],
+    cwd=PROJECT_ROOT,
+    stdout=subprocess.PIPE,
+    text=True,
+  )
+  try:
+    os.environ["BENCHMARK_DB_HOST"] = "127.0.0.1"
+    os.environ["BENCHMARK_DB_PORT"] = proxy.stdout.readline().strip()
+    yield
+  finally:
+    proxy.terminate()
+    proxy.wait(timeout=10)
 
 
 def ensure_database_exists(backend):

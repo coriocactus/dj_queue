@@ -1,3 +1,5 @@
+"""Renders Markdown reports from recorded benchmark results."""
+
 import json
 import os
 import shlex
@@ -211,6 +213,9 @@ def render_markdown(rows, *, input_path=None, output_path=None, run_command=None
         f"- database CONN_MAX_AGE: `{benchmark.get('conn_max_age', 0)}`",
       ]
     )
+  network_delay_ms = metadata.get("run", {}).get("network_delay_ms")
+  if network_delay_ms:
+    lines.append(f"- added network round trip: `{network_delay_ms:g} ms`")
   lines.extend(["", "## Results", ""])
 
   grouped = defaultdict(list)
@@ -290,6 +295,8 @@ def command_from_metadata(metadata):
     parts.append("--preserve-finished-jobs")
   if run.get("conn_max_age") is not None:
     parts.extend(["--conn-max-age", run["conn_max_age"]])
+  if run.get("network_delay_ms"):
+    parts.extend(["--network-delay-ms", f"{run['network_delay_ms']:g}"])
   if not run.get("create_db", True):
     parts.append("--no-create-db")
   if not run.get("migrate", True):

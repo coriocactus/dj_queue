@@ -1,4 +1,9 @@
+"""Tests for the benchmark command line."""
+
 import importlib.util
+import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -188,3 +193,17 @@ def test_mysql_rejects_held_xmin_scenario():
       all_names=("single-enqueue", "held-xmin-worker-drain"),
       quick_names=("single-enqueue",),
     )
+
+
+@pytest.mark.skipif(os.environ.get("DB_BACKEND", "sqlite") != "sqlite", reason="needs SQLite only")
+def test_command_measures_an_unconfigured_runtime(tmp_path):
+  output = tmp_path / "results.jsonl"
+  command = [sys.executable, "bin/benchmark.py", "scenario", "default-worker-drain"]
+  options = ["--backend", "sqlite", "--sizes", "20", "--output", str(output)]
+  database = ["--database-name", str(tmp_path / "benchmark.sqlite3")]
+  env = {name: value for name, value in os.environ.items() if name != "DJANGO_SETTINGS_MODULE"}
+
+  subprocess.run([*command, *options, *database], cwd=PROJECT_ROOT, env=env, check=True)
+
+  result = json.loads(output.read_text())
+  assert result["metrics"]["finished_count"] == 20

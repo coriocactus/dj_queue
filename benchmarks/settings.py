@@ -1,3 +1,5 @@
+"""Django settings for the benchmarks, configured from the environment."""
+
 import importlib
 import os
 from pathlib import Path
@@ -86,7 +88,9 @@ _DATABASES = {
   },
 }
 
-CONN_MAX_AGE = _non_negative_int_env("BENCHMARK_CONN_MAX_AGE", 0)
+# set only for the command that a scenario starts, "default" stands for an unconfigured project
+RUNTIME = os.environ.get("BENCHMARK_RUNTIME")
+CONN_MAX_AGE = _non_negative_int_env("BENCHMARK_CONN_MAX_AGE", 0) if RUNTIME != "default" else 0
 DATABASES = {"default": {**_DATABASES[BENCHMARK_BACKEND], "CONN_MAX_AGE": CONN_MAX_AGE}}
 DEFAULT_WORKER_COUNT = 1 if BENCHMARK_BACKEND == "sqlite" else 4
 DEFAULT_WORKER_THREADS = 1 if BENCHMARK_BACKEND == "sqlite" else 8
@@ -125,3 +129,8 @@ TASKS = {
     },
   }
 }
+
+if RUNTIME == "default":
+  TASKS["default"]["OPTIONS"] = {}
+elif RUNTIME == "coroutines":
+  TASKS["default"]["OPTIONS"] = {"workers": [{"coroutines": 200}]}
