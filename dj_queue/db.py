@@ -1,3 +1,5 @@
+"""Database helpers shared by operations and the runtime."""
+
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -113,6 +115,15 @@ def get_queue_connection(backend_alias: str = "default"):
 def queue_cursor(backend_alias: str = "default") -> Iterator:
   with get_queue_connection(backend_alias).cursor() as cursor:
     yield cursor
+
+
+def close_connections_before_fork():
+  """Close every connection and pool, because a forked child would share their sockets."""
+  connections.close_all()
+  for connection in connections.all(initialized_only=True):
+    # closing a pooled connection only returns it to its pool, which stays open
+    if connection.vendor == "postgresql":
+      connection.close_pool()
 
 
 def owns_transaction(using=DEFAULT_DB_ALIAS):

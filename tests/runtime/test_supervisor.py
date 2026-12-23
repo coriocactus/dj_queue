@@ -1,3 +1,5 @@
+"""Tests for the fork and async supervisors."""
+
 import logging
 import signal
 import threading
@@ -1697,7 +1699,15 @@ def test_fork_launcher_closes_parent_connections_around_fork(monkeypatch):
     launcher=lambda spec: 80001,
   )
 
-  monkeypatch.setattr("dj_queue.runtime.supervisor.os.fork", lambda: 80001)
+  def fork():
+    events.append("fork")
+    return 80001
+
+  monkeypatch.setattr("dj_queue.runtime.supervisor.os.fork", fork)
+  monkeypatch.setattr(
+    "dj_queue.runtime.supervisor.close_connections_before_fork",
+    lambda: events.append("close connections and pools"),
+  )
   monkeypatch.setattr(
     "dj_queue.runtime.supervisor.connections",
     type("DummyConnections", (), {"close_all": lambda self: events.append("close")})(),
@@ -1706,7 +1716,7 @@ def test_fork_launcher_closes_parent_connections_around_fork(monkeypatch):
   pid = supervisor._default_launcher({"runner_class": object, "kwargs": {}})
 
   assert pid == 80001
-  assert events == ["close", "close"]
+  assert events == ["close connections and pools", "fork", "close"]
 
 
 def test_fork_child_bootstrap_error_is_reported_and_exits_nonzero(monkeypatch):

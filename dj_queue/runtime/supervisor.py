@@ -1,3 +1,5 @@
+"""Supervisors that start, watch, and replace the queue runners."""
+
 import logging
 import os
 import signal
@@ -9,7 +11,7 @@ from django.db import connections
 from django.utils import timezone
 
 from dj_queue.config import load_backend_config
-from dj_queue.db import psycopg_implementation
+from dj_queue.db import close_connections_before_fork, psycopg_implementation
 from dj_queue.exceptions import ProcessExitError, ProcessMissingError, ProcessPrunedError
 from dj_queue.log import log_event
 from dj_queue.operations.recovery import (
@@ -412,7 +414,7 @@ class ForkSupervisor(Supervisor):
       pass
 
   def _default_launcher(self, spec):
-    connections.close_all()
+    close_connections_before_fork()
     pid = os.fork()
     if pid == 0:
       connections.close_all()
