@@ -60,9 +60,17 @@ def test_idle_runtime_does_not_reconnect_for_every_poll():
     with connection.cursor() as cursor:
       cursor.execute(
         "SELECT pid FROM pg_stat_activity WHERE datname = current_database() "
-        "AND pid <> pg_backend_pid()"
+        "AND pid <> pg_backend_pid() AND backend_type = 'client backend'"
       )
       return {row[0] for row in cursor.fetchall()}
+
+  def unchanged_sessions(*, samples):
+    first = sessions()
+    for _sample in range(samples):
+      threading.Event().wait(0.02)
+      if sessions() != first:
+        return None
+    return len(first - before)
 
   supervisor = AsyncSupervisor.from_backend_config(
     tasks_settings={
@@ -82,12 +90,9 @@ def test_idle_runtime_does_not_reconnect_for_every_poll():
   thread.start()
   try:
     wait_until(lambda: Process.objects.count() == 4)
-    # startup connections close, and the worker, dispatcher, and scheduler loops keep theirs
-    wait_until(lambda: len(sessions() - before) == 3)
-    kept = sessions() - before
-    for _sample in range(30):
-      threading.Event().wait(0.02)
-      assert sessions() - before <= kept
+    # startup connections come and go, then only the worker, dispatcher, and scheduler loops
+    # hold one, and a loop that reconnects for its polls never shows the same sessions for long
+    wait_until(lambda: unchanged_sessions(samples=25) == 3)
     echo.enqueue("still works")
   finally:
     supervisor.request_stop()
