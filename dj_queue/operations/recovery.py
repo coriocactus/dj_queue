@@ -3,7 +3,7 @@
 from django.db import transaction
 from django.utils import timezone
 
-from dj_queue.db import locked_queryset
+from dj_queue.db import locked_queryset, retry_transient_database_errors, run_on_commit
 from dj_queue.log import log_failed_attempt
 from dj_queue.models import (
   ClaimedExecution,
@@ -26,22 +26,26 @@ from dj_queue.task_signals import send_tasks_failed_on_commit
 
 def fail_orphaned_claimed_jobs(error, *, config, traceback_text="", batch_size=500):
   alias = config.database_alias
-  with transaction.atomic(using=alias):
-    claimed_rows = list(
-      locked_queryset(
-        ClaimedExecution.objects.using(alias)
-        .select_related("job")
-        .filter(process__isnull=True, job__backend_alias=config.backend_alias)
-        .order_by("id"),
-        use_skip_locked=config.use_skip_locked,
-      )[:batch_size]
-    )
-    return _fail_claimed_jobs(
-      _jobs_with_attempt(claimed_rows, None),
-      error,
-      traceback_text=traceback_text,
-      config=config,
-    )
+
+  def fail_transition():
+    with transaction.atomic(using=alias):
+      claimed_rows = list(
+        locked_queryset(
+          ClaimedExecution.objects.using(alias)
+          .select_related("job")
+          .filter(process__isnull=True, job__backend_alias=config.backend_alias)
+          .order_by("id"),
+          use_skip_locked=config.use_skip_locked,
+        )[:batch_size]
+      )
+      return _fail_claimed_jobs(
+        _jobs_with_attempt(claimed_rows, None),
+        error,
+        traceback_text=traceback_text,
+        config=config,
+      )
+
+  return retry_transient_database_errors(fail_transition, using=alias)
 
 
 def fail_claimed_jobs_for_process(
@@ -56,14 +60,19 @@ def fail_claimed_jobs_for_process(
     return []
 
   alias = config.database_alias
-  claimed_rows = (
-    ClaimedExecution.objects.using(alias).select_related("job").filter(process_id=process.id)
-  )
-  jobs = _jobs_with_attempt(claimed_rows, process)
-  failed_jobs = _fail_claimed_jobs(jobs, error, traceback_text=traceback_text, config=config)
-  if delete_process:
-    process.delete(using=alias)
-  return failed_jobs
+
+  def fail_transition():
+    with transaction.atomic(using=alias):
+      claimed_rows = (
+        ClaimedExecution.objects.using(alias).select_related("job").filter(process_id=process.id)
+      )
+      jobs = _jobs_with_attempt(claimed_rows, process)
+      failed_jobs = _fail_claimed_jobs(jobs, error, traceback_text=traceback_text, config=config)
+      if delete_process:
+        Process.objects.using(alias).filter(pk=process.pk).delete()
+      return failed_jobs
+
+  return retry_transient_database_errors(fail_transition, using=alias)
 
 
 def fail_claimed_jobs_for_child(*, pid, name, supervisor_id, error, config, traceback_text=""):
@@ -97,52 +106,55 @@ def prune_stale_processes(
 ):
   alias = config.database_alias
   backend_alias = config.backend_alias
-  pruned_processes = []
 
-  with transaction.atomic(using=alias):
-    queryset = Process.objects.using(alias).filter(
-      backend_alias=backend_alias,
-      last_heartbeat_at__lt=cutoff,
-    )
-    if exclude_process is not None:
-      queryset = queryset.exclude(pk=exclude_process.pk)
-
-    stale_processes = list(
-      locked_queryset(
-        queryset.order_by("last_heartbeat_at", "id"),
-        use_skip_locked=config.use_skip_locked,
-      )[:batch_size]
-    )
-    if not stale_processes:
-      return []
-
-    remaining = batch_size
-    for process in stale_processes:
-      claimed_rows = list(
-        ClaimedExecution.objects.using(alias)
-        .select_related("job")
-        .filter(process_id=process.id)
-        .order_by("id")[:remaining]
+  def prune_transition():
+    pruned_processes = []
+    with transaction.atomic(using=alias):
+      queryset = Process.objects.using(alias).filter(
+        backend_alias=backend_alias,
+        last_heartbeat_at__lt=cutoff,
       )
-      jobs = _jobs_with_attempt(claimed_rows, process)
-      deleted, _ = (
-        Process.objects.using(alias)
-        .filter(
-          pk=process.pk,
-          backend_alias=backend_alias,
-          last_heartbeat_at__lt=cutoff,
+      if exclude_process is not None:
+        queryset = queryset.exclude(pk=exclude_process.pk)
+
+      stale_processes = list(
+        locked_queryset(
+          queryset.order_by("last_heartbeat_at", "id"),
+          use_skip_locked=config.use_skip_locked,
+        )[:batch_size]
+      )
+      if not stale_processes:
+        return []
+
+      remaining = batch_size
+      for process in stale_processes:
+        claimed_rows = list(
+          ClaimedExecution.objects.using(alias)
+          .select_related("job")
+          .filter(process_id=process.id)
+          .order_by("id")[:remaining]
         )
-        .delete()
-      )
-      if not deleted:
-        continue
+        jobs = _jobs_with_attempt(claimed_rows, process)
+        deleted, _ = (
+          Process.objects.using(alias)
+          .filter(
+            pk=process.pk,
+            backend_alias=backend_alias,
+            last_heartbeat_at__lt=cutoff,
+          )
+          .delete()
+        )
+        if not deleted:
+          continue
 
-      _fail_claimed_jobs(jobs, error, traceback_text=traceback_text, config=config)
-      pruned_processes.append(process)
-      remaining -= len(jobs)
-      if remaining == 0:
-        break
-    return pruned_processes
+        _fail_claimed_jobs(jobs, error, traceback_text=traceback_text, config=config)
+        pruned_processes.append(process)
+        remaining -= len(jobs)
+        if remaining == 0:
+          break
+      return pruned_processes
+
+  return retry_transient_database_errors(prune_transition, using=alias)
 
 
 def _jobs_with_attempt(claimed_rows, process):
@@ -198,7 +210,10 @@ def _fail_claimed_jobs(jobs, error, *, traceback_text, config):
     for job in release_recovered_concurrency_slots(jobs, config=config):
       release_concurrency_slot(job, config=config)
 
-  for job, _error, retry_at in failures:
-    log_failed_attempt(job, error, retry_at=retry_at, backend_alias=backend_alias)
+  def log_failures():
+    for job, _error, retry_at in failures:
+      log_failed_attempt(job, error, retry_at=retry_at, backend_alias=backend_alias)
+
+  run_on_commit(log_failures, using=alias)
   send_tasks_failed_on_commit(failures, traceback_text=traceback_text, config=config)
   return jobs

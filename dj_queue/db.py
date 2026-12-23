@@ -1,5 +1,7 @@
 """Database helpers shared by operations and the runtime."""
 
+import os
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -169,11 +171,70 @@ def owns_transaction(using=DEFAULT_DB_ALIAS):
   return not connection.in_atomic_block and connection.get_autocommit()
 
 
+_sqlite_write_lock = threading.RLock()
+
+
+def _renew_sqlite_write_lock():
+  global _sqlite_write_lock
+  _sqlite_write_lock = threading.RLock()
+
+
+# another thread can hold the lock during a fork, and nothing would release it in the child
+if hasattr(os, "register_at_fork"):
+  os.register_at_fork(after_in_child=_renew_sqlite_write_lock)
+
+
+class _WriteTurn(threading.local):
+  depth = 0
+
+  def __init__(self):
+    self.callbacks = []
+
+
+_write_turn = _WriteTurn()
+
+
+@contextmanager
+def _callbacks_deferred():
+  """Hold back commit callbacks, whose errors and waits belong to nobody's transaction."""
+  _write_turn.depth += 1
+  try:
+    yield
+  finally:
+    _write_turn.depth -= 1
+    if _write_turn.depth == 0:
+      callbacks, _write_turn.callbacks = _write_turn.callbacks, []
+      for callback in callbacks:
+        callback()
+
+
+@contextmanager
+def serialized_write(alias):
+  """Let writers of one process take turns where the database takes one writer at a time.
+
+  SQLite refuses a transaction that turns from reading to writing while another one writes,
+  without waiting for it.
+  """
+  if not database_capabilities(alias).uses_serialized_writes:
+    yield
+    return
+  # a callback can wait for another thread that needs the next turn
+  with _callbacks_deferred(), _sqlite_write_lock:
+    yield
+
+
 def run_on_commit(callback, *, using):
   """Run a callback once the current transaction commits, or now when that cannot be known."""
+
+  def committed():
+    if _write_turn.depth:
+      _write_turn.callbacks.append(callback)
+    else:
+      callback()
+
   connection = connections[using]
   if connection.in_atomic_block or connection.get_autocommit():
-    transaction.on_commit(callback, using=using)
+    transaction.on_commit(committed, using=using)
   else:
     # django refuses commit callbacks when the caller manages the transaction by hand
     callback()
@@ -183,15 +244,18 @@ def retry_transient_database_errors(operation, *, using=DEFAULT_DB_ALIAS):
   """Retry complete transactions, never work inside a caller-owned one."""
   if not owns_transaction(using):
     return operation()
-  for attempt in range(TRANSIENT_DATABASE_RETRY_ATTEMPTS):
-    try:
-      return operation()
-    except OperationalError as error:
-      if attempt == TRANSIENT_DATABASE_RETRY_ATTEMPTS - 1 or not is_transient_database_error(
-        error
-      ):
-        raise
-      time.sleep(TRANSIENT_DATABASE_RETRY_SLEEP_BASE * (attempt + 1))
+  # a failing callback must not repeat the transaction that has committed before it
+  with _callbacks_deferred():
+    for attempt in range(TRANSIENT_DATABASE_RETRY_ATTEMPTS):
+      try:
+        with serialized_write(using):
+          return operation()
+      except OperationalError as error:
+        if attempt == TRANSIENT_DATABASE_RETRY_ATTEMPTS - 1 or not is_transient_database_error(
+          error
+        ):
+          raise
+        time.sleep(TRANSIENT_DATABASE_RETRY_SLEEP_BASE * (attempt + 1))
 
 
 def is_transient_database_error(error):

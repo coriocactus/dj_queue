@@ -87,27 +87,30 @@ def dispatch_scheduled_job_now(job_id, *, backend_alias="default", config=None):
   config = resolve_backend_config(backend_alias, config)
   alias = config.database_alias
 
-  with transaction.atomic(using=alias):
-    scheduled = locked_queryset(
-      ScheduledExecution.objects.using(alias)
-      .select_related("job")
-      .filter(job_id=job_id, backend_alias=backend_alias),
-      use_skip_locked=config.use_skip_locked,
-    ).first()
-    if scheduled is None:
-      raise EnqueueError("job is not scheduled")
-    _ensure_state_rows_belong_to_backend([scheduled], backend_alias)
-    scheduled_rows = _consume_selected_rows(alias, ScheduledExecution, [scheduled])
-    if not scheduled_rows:
-      raise EnqueueError("job is not scheduled")
+  def dispatch_transition():
+    with transaction.atomic(using=alias):
+      scheduled = locked_queryset(
+        ScheduledExecution.objects.using(alias)
+        .select_related("job")
+        .filter(job_id=job_id, backend_alias=backend_alias),
+        use_skip_locked=config.use_skip_locked,
+      ).first()
+      if scheduled is None:
+        raise EnqueueError("job is not scheduled")
+      _ensure_state_rows_belong_to_backend([scheduled], backend_alias)
+      scheduled_rows = _consume_selected_rows(alias, ScheduledExecution, [scheduled])
+      if not scheduled_rows:
+        raise EnqueueError("job is not scheduled")
 
-    job = scheduled.job
-    job.scheduled_at = None
-    job.save(using=alias, update_fields=["scheduled_at", "updated_at"])
-    (entry,), _ready_queue_names, _policy_failures = _redispatch_jobs(
-      [job], reset_results=False, config=config
-    )
-    dispatch_outcome = entry.outcome
+      job = scheduled.job
+      job.scheduled_at = None
+      job.save(using=alias, update_fields=["scheduled_at", "updated_at"])
+      (entry,), _ready_queue_names, _policy_failures = _redispatch_jobs(
+        [job], reset_results=False, config=config
+      )
+      return job, entry.outcome
+
+  job, dispatch_outcome = retry_transient_database_errors(dispatch_transition, using=alias)
 
   if dispatch_outcome.should_notify:
     notify_ready_queues_on_commit((job.queue_name,), config=config)
@@ -135,16 +138,19 @@ def schedule_failed_job_retry(
     raise EnqueueError("retry_at is required")
   alias = resolve_backend_config(backend_alias, config).database_alias
 
-  with transaction.atomic(using=alias):
-    failed = (
-      FailedExecution.objects.using(alias)
-      .select_for_update()
-      .select_related("job")
-      .get(job_id=job_id, job__backend_alias=backend_alias)
-    )
-    failed.retry_at = retry_at
-    failed.save(using=alias, update_fields=["retry_at"])
-    return failed.job
+  def schedule_transition():
+    with transaction.atomic(using=alias):
+      failed = (
+        FailedExecution.objects.using(alias)
+        .select_for_update()
+        .select_related("job")
+        .get(job_id=job_id, job__backend_alias=backend_alias)
+      )
+      failed.retry_at = retry_at
+      failed.save(using=alias, update_fields=["retry_at"])
+      return failed.job
+
+  return retry_transient_database_errors(schedule_transition, using=alias)
 
 
 def retry_failed_job(job_id: UUID | str, *, backend_alias: str = "default", config=None) -> Job:
@@ -358,45 +364,48 @@ def _discard_state_jobs(
   alias = config.database_alias
   backend_alias = config.backend_alias
 
-  with transaction.atomic(using=alias):
-    if model is FailedExecution:
-      queryset = (
-        model.objects.using(alias)
-        .select_related("job")
-        .filter(job__backend_alias=backend_alias)
-        .order_by("id")
-      )
-    else:
-      queryset = (
-        model.objects.using(alias)
-        .select_related("job")
-        .filter(backend_alias=backend_alias)
-        .order_by("id")
-      )
+  def discard_transition():
+    with transaction.atomic(using=alias):
+      if model is FailedExecution:
+        queryset = (
+          model.objects.using(alias)
+          .select_related("job")
+          .filter(job__backend_alias=backend_alias)
+          .order_by("id")
+        )
+      else:
+        queryset = (
+          model.objects.using(alias)
+          .select_related("job")
+          .filter(backend_alias=backend_alias)
+          .order_by("id")
+        )
 
-    if job_ids is not None:
-      queryset = queryset.filter(job_id__in=job_ids)
-    if queue_name is not None:
-      queryset = queryset.filter(queue_name=queue_name)
-    rows = list(locked_queryset(queryset, use_skip_locked=config.use_skip_locked)[:batch_size])
-    if not rows:
-      return 0
-    _ensure_state_rows_belong_to_backend(rows, backend_alias)
+      if job_ids is not None:
+        queryset = queryset.filter(job_id__in=job_ids)
+      if queue_name is not None:
+        queryset = queryset.filter(queue_name=queue_name)
+      rows = list(locked_queryset(queryset, use_skip_locked=config.use_skip_locked)[:batch_size])
+      if not rows:
+        return []
+      _ensure_state_rows_belong_to_backend(rows, backend_alias)
 
-    rows = _consume_selected_rows(alias, model, rows)
-    if not rows:
-      return 0
+      rows = _consume_selected_rows(alias, model, rows)
+      if not rows:
+        return []
 
-    row_job_ids = [row.job_id for row in rows]
-    _ensure_job_ids_have_no_other_execution_state(alias, row_job_ids)
-    jobs_by_id = {job.id: job for job in Job.objects.using(alias).filter(pk__in=row_job_ids)}
-    jobs = [jobs_by_id[job_id] for job_id in row_job_ids]
-    Job.objects.using(alias).filter(pk__in=row_job_ids).delete()
+      row_job_ids = [row.job_id for row in rows]
+      _ensure_job_ids_have_no_other_execution_state(alias, row_job_ids)
+      jobs_by_id = {job.id: job for job in Job.objects.using(alias).filter(pk__in=row_job_ids)}
+      jobs = [jobs_by_id[job_id] for job_id in row_job_ids]
+      Job.objects.using(alias).filter(pk__in=row_job_ids).delete()
 
-    if release_concurrency:
-      for job in jobs:
-        release_concurrency_slot(job, config=config)
+      if release_concurrency:
+        for job in jobs:
+          release_concurrency_slot(job, config=config)
+      return jobs
 
+  jobs = retry_transient_database_errors(discard_transition, using=alias)
   should_log = event_logging_enabled()
   for job in jobs:
     if should_log:

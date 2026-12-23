@@ -6,14 +6,14 @@ import socket
 import threading
 import time
 import weakref
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from importlib.metadata import version
 
 from django.db import close_old_connections
 from django.db.utils import OperationalError
 from django.utils import timezone
 
-from dj_queue.db import connection_kept_open, database_capabilities
+from dj_queue.db import connection_kept_open, database_capabilities, serialized_write
 from dj_queue.hooks import fire_hooks
 from dj_queue.models import Process
 from dj_queue.runtime.errors import handle_thread_error
@@ -29,7 +29,6 @@ def app_executor():
     close_old_connections()
 
 
-_sqlite_process_write_lock = threading.Lock()
 _liveness_check_min_interval = 1.0
 DJ_QUEUE_VERSION = version("dj-queue")
 ROLLOUT_PROTOCOL_VERSION = 1
@@ -44,12 +43,6 @@ _runners_with_heartbeat: "weakref.WeakSet[BaseRunner]" = weakref.WeakSet()
 def stop_all_heartbeat_threads():
   for runner in list(_runners_with_heartbeat):
     runner._stop_heartbeat_thread()
-
-
-def _process_write_context(alias):
-  if database_capabilities(alias).uses_serialized_writes:
-    return _sqlite_process_write_lock
-  return nullcontext()
 
 
 def sqlite_retry(operation, *, alias, timeout=1):
@@ -249,7 +242,7 @@ class BaseRunner:
 
   def _register_process(self):
     alias = self.backend_config.database_alias
-    with _process_write_context(alias):
+    with serialized_write(alias):
       return sqlite_retry(
         lambda: Process.objects.using(alias).create(
           backend_alias=self.backend_alias,
@@ -282,7 +275,7 @@ class BaseRunner:
       return
 
     alias = self.backend_config.database_alias
-    with _process_write_context(alias):
+    with serialized_write(alias):
       sqlite_retry(
         lambda: Process.objects.using(alias).filter(pk=self.process.pk).delete(), alias=alias
       )
@@ -333,7 +326,7 @@ class BaseRunner:
 
   def _touch_process_row(self):
     alias = self.backend_config.database_alias
-    with app_executor(), _process_write_context(alias):
+    with app_executor(), serialized_write(alias):
       return sqlite_retry(
         lambda: (
           Process.objects.using(alias)
