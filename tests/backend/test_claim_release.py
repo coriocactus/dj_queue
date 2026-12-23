@@ -66,6 +66,17 @@ def test_release_skips_jobs_that_recovery_already_failed():
   assert Job.objects.get(pk=recovered.pk).status == "failed"
 
 
+def test_job_held_twice_is_released_once():
+  process = make_process()
+  echo.enqueue(1)
+  claimed = claim_ready_jobs(limit=1, process=process)
+
+  released = release_claimed_jobs(claimed * 2, process=process, config=load_backend_config())
+
+  assert [job.id for job in released] == [claimed[0].job.id]
+  assert ReadyExecution.objects.count() == 1
+
+
 def test_release_wakes_other_workers(monkeypatch):
   notified = []
   monkeypatch.setattr(

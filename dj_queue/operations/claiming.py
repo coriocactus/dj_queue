@@ -87,7 +87,8 @@ def release_claimed_jobs(claimed_jobs, *, process, config):
   """
   alias = config.database_alias
   backend_alias = config.backend_alias
-  job_ids = [claimed_job.job.id for claimed_job in claimed_jobs]
+  # a worker can hold a job twice when it claimed it again after a recovery
+  job_ids = list(dict.fromkeys(claimed_job.job.id for claimed_job in claimed_jobs))
 
   def release_transition():
     now = timezone.now()
