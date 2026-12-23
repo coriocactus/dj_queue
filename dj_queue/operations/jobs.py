@@ -1,3 +1,5 @@
+"""Promotes, retries, discards, and re-enqueues stored jobs."""
+
 from collections.abc import Iterable
 from datetime import datetime
 from uuid import UUID
@@ -11,7 +13,7 @@ from dj_queue.db import (
   locked_queryset,
   retry_transient_database_errors,
 )
-from dj_queue.exceptions import DispatchPolicyError, EnqueueError, exception_path
+from dj_queue.exceptions import DispatchPolicyError, EnqueueError
 from dj_queue.log import event_logging_enabled, log_event
 from dj_queue.models import (
   BlockedExecution,
@@ -20,7 +22,10 @@ from dj_queue.models import (
   ReadyExecution,
   ScheduledExecution,
 )
-from dj_queue.operations.concurrency import release_concurrency_slot
+from dj_queue.operations.concurrency import (
+  release_concurrency_slot,
+  report_dispatch_policy_failures,
+)
 from dj_queue.operations.dispatch import (
   DispatchEntry,
   build_dispatch_rows,
@@ -74,7 +79,7 @@ def promote_scheduled_jobs(*, batch_size, config):
 
   if ready_queue_names:
     notify_ready_queues_on_commit(tuple(dict.fromkeys(ready_queue_names)), config=config)
-  _log_dispatch_policy_failures(policy_failures, backend_alias=backend_alias)
+  report_dispatch_policy_failures(policy_failures, config=config)
   return [entry.job for entry in promoted]
 
 
@@ -218,7 +223,7 @@ def retry_failed_jobs(
     notify_ready_queues_on_commit(tuple(dict.fromkeys(ready_queue_names)), config=config)
 
   _log_jobs_retried(jobs, backend_alias=backend_alias)
-  _log_dispatch_policy_failures(policy_failures, backend_alias=backend_alias)
+  report_dispatch_policy_failures(policy_failures, config=config)
   return len(jobs)
 
 
@@ -260,7 +265,7 @@ def promote_failed_job_retries(*, batch_size, config):
     notify_ready_queues_on_commit(tuple(dict.fromkeys(ready_queue_names)), config=config)
 
   _log_jobs_retried(jobs, backend_alias=backend_alias)
-  _log_dispatch_policy_failures(policy_failures, backend_alias=backend_alias)
+  report_dispatch_policy_failures(policy_failures, config=config)
   return jobs
 
 
@@ -313,20 +318,6 @@ def _log_jobs_retried(jobs, *, backend_alias):
       job_id=str(job.id),
       queue_name=job.queue_name,
       priority=job.priority,
-    )
-
-
-def _log_dispatch_policy_failures(failures, *, backend_alias):
-  if not event_logging_enabled():
-    return
-  for job, error in failures:
-    log_event(
-      "job.failed",
-      backend_alias=backend_alias,
-      job_id=str(job.id),
-      failure_kind="dispatch_policy",
-      exception_class=exception_path(error),
-      message=str(error),
     )
 
 

@@ -1,7 +1,6 @@
 """Tests for returning claimed jobs to ready when their task never started."""
 
 import pytest
-from django.utils import timezone
 
 from dj_queue.config import load_backend_config
 from dj_queue.models import (
@@ -9,20 +8,14 @@ from dj_queue.models import (
   ClaimedExecution,
   FailedExecution,
   Job,
-  Process,
   ReadyExecution,
   Semaphore,
 )
 from dj_queue.operations.claiming import claim_ready_jobs, release_claimed_jobs
+from tests.factories import make_process
 from tests.tasks import echo, limited
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-def make_process(name="worker-1"):
-  return Process.objects.create(
-    kind="Worker", pid=1, hostname="localhost", name=name, last_heartbeat_at=timezone.now()
-  )
 
 
 def test_released_jobs_can_be_claimed_again_in_their_original_order():

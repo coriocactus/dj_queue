@@ -980,7 +980,9 @@ def crash_on_poll():
 
 
 def replaced_events(caplog):
-  return [record.dj_queue for record in caplog.records if record.event == "process.replaced"]
+  return [
+    record.dj_queue for record in caplog.records if record.getMessage() == "process.replaced"
+  ]
 
 
 def test_async_supervisor_restarts_crashed_runner_and_fails_its_claimed_jobs(caplog):

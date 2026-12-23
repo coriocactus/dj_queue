@@ -1,3 +1,5 @@
+"""Builds Django task results from stored jobs and running claims."""
+
 from django.tasks import TaskResult, TaskResultStatus
 from django.tasks.base import Task, TaskError
 from django.utils.module_loading import import_string
@@ -73,23 +75,63 @@ def task_result_for_claimed_job(task, claimed_job):
   )
 
 
+def task_result_for_execution(
+  job,
+  *,
+  status,
+  task=None,
+  claimed_job=None,
+  finished_at=None,
+  error=None,
+  traceback_text="",
+):
+  """Describe an attempt from what its process knows, without reading the stored state."""
+  claim = {}
+  if claimed_job is not None:
+    claim = {
+      "started_at": claimed_job.claimed_at,
+      "last_attempted_at": claimed_job.claimed_at,
+      "worker_ids": claimed_job.worker_ids,
+    }
+  errors = []
+  if error is not None:
+    errors = [TaskError(exception_class_path=exception_path(error), traceback=traceback_text)]
+  return build_task_result(
+    task=bind_task_to_job(task, job) if isinstance(task, Task) else task_for_job(job),
+    job=job,
+    status=status,
+    finished_at=finished_at,
+    errors=errors,
+    **claim,
+  )
+
+
 def task_for_job(job):
   try:
     task = import_string(job.task_path)
-  except (AttributeError, ImportError):
-    task = _unavailable_task_for_job(job)
+  except Exception:
+    # a task module can fail to import with any error
+    return _unavailable_task_for_job(job)
+  if not isinstance(task, Task):
+    return _unavailable_task_for_job(job)
   return bind_task_to_job(task, job)
 
 
 def bind_task_to_job(task, job):
-  if hasattr(task, "using"):
-    return task.using(
-      priority=job.priority,
-      queue_name=job.queue_name,
-      run_after=job.scheduled_at,
-      backend=job.backend_alias,
-    )
-  return task
+  if (
+    task.queue_name == job.queue_name
+    and task.priority == job.priority
+    and task.run_after == job.scheduled_at
+    and task.backend == job.backend_alias
+  ):
+    # using() copies and revalidates the task, which costs more than the rest of a result
+    return task
+  return task.using(
+    priority=job.priority,
+    queue_name=job.queue_name,
+    run_after=job.scheduled_at,
+    backend=job.backend_alias,
+  )
 
 
 def _unavailable_task_for_job(job):

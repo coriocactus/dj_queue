@@ -628,6 +628,51 @@ urlpatterns = [
 | `dj_queue_failed_job_retention_seconds` | `gauge` | `backend` | Configured `clear_failed_jobs_after` seconds; omitted when `None`. |
 | `dj_queue_failed_jobs_over_retention` | `gauge` | `backend` | Failed jobs older than `clear_failed_jobs_after`; omitted when `None`. |
 
+### Django task signals
+
+`dj_queue` sends the signals that Django documents for its tasks framework. Import them from `django.tasks.signals`. Each one passes the backend class as `sender` and a `TaskResult` as `task_result`:
+
+| Signal | When it is sent |
+|---|---|
+| `task_enqueued` | The transaction that enqueued the job commits. Bulk, recurring, and admin enqueues send it too. |
+| `task_started` | A worker is about to call the task. |
+| `task_finished` | A job is stored as finished or failed. This includes jobs that could not start and jobs lost with their worker. |
+
+Use `task_finished` to report task errors to an error tracker:
+
+```python
+import sys
+
+from django.dispatch import receiver
+from django.tasks import TaskResultStatus
+from django.tasks.signals import task_finished
+
+
+@receiver(task_finished)
+def report_failure(sender, task_result, **kwargs):
+  if task_result.status == TaskResultStatus.FAILED:
+    error_tracker.capture(sys.exc_info()[1], task_id=task_result.id)
+```
+
+`sys.exc_info()` holds the exception when the task itself failed. It is empty for jobs that failed without running, so read `task_result.errors` for those.
+
+Receivers run in the process that made the change, so keep them fast. A receiver error is logged on `django.dispatch` and never changes a job's outcome. In a `TestCase`, wrap the enqueue in `captureOnCommitCallbacks(execute=True)` to see `task_enqueued`.
+
+Django logs these signals on the `django.tasks` logger. With `DEBUG = True`, its default logging prints each start, finish, and traceback to the console. With `DEBUG = False`, it emails every failed task to `ADMINS` when that setting is not empty. To send failures to your own handler instead, configure the logger:
+
+```python
+LOGGING = {
+  "version": 1,
+  "disable_existing_loggers": False,
+  "handlers": {"console": {"class": "logging.StreamHandler"}},
+  "loggers": {
+    "django.tasks": {"handlers": ["console"], "level": "WARNING", "propagate": False},
+  },
+}
+```
+
+The `WARNING` level also skips the two `INFO` records for each successful job, which saves worker time when you run many very short tasks.
+
 ### Structured log events and error callbacks
 
 `dj_queue` logs structured records on the `"dj_queue"` logger without modifying `django.db.backends`. Domain events attach `record.event` and `record.dj_queue` (`{"backend_alias": ..., ...}`); runtime infrastructure errors attach flat `event`, `backend_alias`, `thread_error_context`, and `thread_error_type` extras:
@@ -654,7 +699,7 @@ urlpatterns = [
 | `dj_queue.thread_error` | `ERROR` | `backend_alias`, `thread_error_context`, `thread_error_type` | Background runtime error when `on_thread_error` is unset or raised. |
 | `dj_queue.thread_error_callback_failed` | `ERROR` | `backend_alias`, `thread_error_context`, `on_thread_error`, `thread_error_type` | Configured `on_thread_error` callback raised an exception. |
 
-Set `OPTIONS["on_thread_error"]` to an importable dotted callable `def report(exc: Exception) -> None` to forward infrastructure exceptions (hook errors, heartbeat/liveness errors, `LISTEN`/`NOTIFY` errors, and runner crashes) to an error tracker. Task exceptions are recorded as `failed` jobs and are not sent to `on_thread_error`.
+Set `OPTIONS["on_thread_error"]` to an importable dotted callable `def report(exc: Exception) -> None` to forward infrastructure exceptions (hook errors, heartbeat/liveness errors, `LISTEN`/`NOTIFY` errors, and runner crashes) to an error tracker. Task exceptions are recorded as `failed` jobs and are not sent to `on_thread_error`. Use the [`task_finished` signal](#django-task-signals) for those.
 
 ## Configuration reference
 

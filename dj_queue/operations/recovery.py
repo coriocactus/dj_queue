@@ -1,3 +1,5 @@
+"""Fails the claims of workers that crashed, stopped responding, or disappeared."""
+
 from django.db import transaction
 
 from dj_queue.db import locked_queryset
@@ -16,6 +18,7 @@ from dj_queue.operations.state_rows import (
   _ensure_job_ids_have_no_other_execution_state,
   _failed_execution_row,
 )
+from dj_queue.task_signals import send_tasks_failed_on_commit
 
 
 def fail_orphaned_claimed_jobs(error, *, config, traceback_text="", batch_size=500):
@@ -180,4 +183,7 @@ def _fail_claimed_jobs(jobs, error, *, traceback_text, config):
         exception_class=exception_class,
         message=message,
       )
+  send_tasks_failed_on_commit(
+    [(job, error) for job in jobs], traceback_text=traceback_text, config=config
+  )
   return jobs

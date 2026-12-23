@@ -1,3 +1,5 @@
+"""Acquires, hands over, and releases concurrency slots, and maintains blocked jobs."""
+
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import timedelta
@@ -33,6 +35,7 @@ from dj_queue.operations.state_rows import (
 )
 from dj_queue.sql import backend_sql
 from dj_queue.sql import common as sql_common
+from dj_queue.task_signals import send_tasks_failed_on_commit
 from dj_queue.wakeup import notify_ready_queues_on_commit
 
 
@@ -529,16 +532,23 @@ def promote_expired_blocked_jobs(*, config, batch_size=500):
       concurrency_key=job.concurrency_key,
     )
     notify_ready_queues_on_commit((job.queue_name,), config=config)
-  for job, error in policy_failures:
+  report_dispatch_policy_failures(policy_failures, config=config)
+  return promoted_jobs
+
+
+def report_dispatch_policy_failures(failures, *, config):
+  if not failures:
+    return
+  for job, error in failures:
     log_event(
       "job.failed",
-      backend_alias=backend_alias,
+      backend_alias=config.backend_alias,
       job_id=str(job.id),
       failure_kind="dispatch_policy",
       exception_class=exception_path(error),
       message=str(error),
     )
-  return promoted_jobs
+  send_tasks_failed_on_commit(failures, config=config)
 
 
 def _blocked_concurrency_settings(job, task_settings, *, config):

@@ -1,3 +1,5 @@
+"""Runs claimed jobs and stores their finished or failed outcome."""
+
 import traceback
 from copy import copy
 from uuid import UUID
@@ -30,6 +32,7 @@ from dj_queue.operations.state_rows import (
 from dj_queue.sql import backend_sql
 from dj_queue.sql import common as sql_common
 from dj_queue.task_results import task_result_for_claimed_job
+from dj_queue.task_signals import send_task_failed, send_task_started, send_task_succeeded
 
 
 def execute_claimed_job(
@@ -47,6 +50,7 @@ def execute_claimed_job(
     job = claimed_job.job
 
   config = resolve_backend_config(job.backend_alias, config)
+  claim = job if claimed_job is None else claimed_job
   task = None
   try:
     task = import_string(job.task_path)
@@ -54,28 +58,28 @@ def execute_claimed_job(
     kwargs = dict(job.payload.get("kwargs", {}))
   except Exception as exc:
     return _execution_failure_outcome(
-      job, exc, task=task, failure_kind="task_import", config=config
+      claim, exc, task=task, failure_kind="task_import", config=config
     )
 
   try:
     return_value = _call_task(task, claimed_job, job, args, kwargs, config=config)
   except Exception as exc:
     return _execution_failure_outcome(
-      job, exc, task=task, failure_kind="task_execution", config=config
+      claim, exc, task=task, failure_kind="task_execution", config=config
     )
 
   try:
     return_value = _normalize_return_value(return_value)
   except ValueError as exc:
     return _execution_failure_outcome(
-      job,
+      claim,
       exc,
       task=task,
       failure_kind="result_serialization",
       config=config,
     )
 
-  return complete_claimed_job(job, return_value, task=task, config=config)
+  return complete_claimed_job(claim, return_value, task=task, config=config)
 
 
 def _call_task(task, claimed_job, job, args, kwargs, *, config):
@@ -85,7 +89,8 @@ def _call_task(task, claimed_job, job, args, kwargs, *, config):
     if not isinstance(claimed_job, ClaimedJob):
       raise RuntimeError("ClaimedJob is required for task context execution")
     context = TaskContext(task_result=task_result_for_claimed_job(task, claimed_job))
-    return task.call(context, *args, **kwargs)
+    args = [context, *args]
+  send_task_started(job, task=task, claimed_job=claimed_job, config=config)
   return task.call(*args, **kwargs)
 
 
@@ -102,9 +107,7 @@ def _execution_failure_outcome(job, error, *, task, failure_kind, config):
 
 def complete_claimed_job(job, return_value, *, config, task=None):
   alias = config.database_alias
-  if isinstance(job, ClaimedJob):
-    job = job.job
-  job = _resolve_claimed_job(job, config=config)
+  claimed_job, job = _split_claim(job, config=config)
   statement_is_transaction = (
     config.preserve_finished_jobs
     and not job.concurrency_key
@@ -140,6 +143,8 @@ def complete_claimed_job(job, return_value, *, config, task=None):
       else:
         _delete_claimed_execution(alias, job.id)
         _delete_job_if_no_execution_state(alias, job)
+        completed.finished_at = now
+        completed.return_value = return_value
 
       release_concurrency_slot(job, task=task, config=config)
     return completed
@@ -152,6 +157,7 @@ def complete_claimed_job(job, return_value, *, config, task=None):
       job_id=str(job.id),
       status="success",
     )
+  send_task_succeeded(completed, task=task, claimed_job=claimed_job, config=config)
   return completed
 
 
@@ -165,9 +171,7 @@ def fail_claimed_job(
   failure_kind="runtime",
 ):
   alias = config.database_alias
-  if isinstance(job, ClaimedJob):
-    job = job.job
-  job = _resolve_claimed_job(job, config=config)
+  claimed_job, job = _split_claim(job, config=config)
 
   def fail_transition():
     with transaction.atomic(using=alias):
@@ -187,6 +191,15 @@ def fail_claimed_job(
       exception_class=exception_path(error),
       message=str(error),
     )
+  # callers fail a job while handling its error, which django's receiver logs
+  send_task_failed(
+    job,
+    error,
+    traceback_text=traceback_text,
+    task=task,
+    claimed_job=claimed_job,
+    config=config,
+  )
   return job
 
 
@@ -210,6 +223,12 @@ def _load_claimed_job(job_id, *, config):
     worker_ids=(claimed.process.name,) if claimed.process is not None else (),
     process_id=claimed.process_id,
   )
+
+
+def _split_claim(job, *, config):
+  if isinstance(job, ClaimedJob):
+    return job, _resolve_claimed_job(job.job, config=config)
+  return None, _resolve_claimed_job(job, config=config)
 
 
 def _resolve_claimed_job(job, *, config):

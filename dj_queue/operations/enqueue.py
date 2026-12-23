@@ -1,3 +1,5 @@
+"""Creates jobs, one at a time or in bulk, and dispatches them."""
+
 import inspect
 import json
 import math
@@ -26,6 +28,7 @@ from dj_queue.operations.dispatch import (
   dispatch_job,
 )
 from dj_queue.operations.state_rows import _bulk_create_ready_executions
+from dj_queue.task_signals import send_task_enqueued_on_commit
 from dj_queue.wakeup import notify_ready_queues_on_commit
 
 
@@ -83,6 +86,9 @@ def enqueue_job_with_dispatch(
       queue_name=job.queue_name,
       priority=job.priority,
     )
+  send_task_enqueued_on_commit(
+    [(job, task, dispatch_outcome is DispatchOutcome.DISCARDED)], config=config
+  )
   return job, dispatch_outcome
 
 
@@ -169,6 +175,13 @@ def enqueue_jobs_bulk(task_calls, *, backend_alias="default", validate=True, con
   )
   notify_ready_queues_on_commit(ready_queue_names, config=config)
   _log_bulk_enqueued((entry.outcome for entry in prepared), backend_alias=backend_alias)
+  send_task_enqueued_on_commit(
+    [
+      (entry.job, submission.task, entry.outcome is DispatchOutcome.DISCARDED)
+      for entry, submission in zip(prepared, submissions, strict=True)
+    ],
+    config=config,
+  )
   return [
     (entry.job, submission.task, entry.outcome)
     for entry, submission in zip(prepared, submissions, strict=True)

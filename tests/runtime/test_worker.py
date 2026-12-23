@@ -527,10 +527,9 @@ def test_execute_claimed_job_completes_already_loaded_job_object(monkeypatch):
   execute_claimed_job(ClaimedJob(job=job, claimed_at=timezone.now(), worker_ids=(process.name,)))
 
   assert [
-    (claimed_job.id, return_value, backend_alias)
+    (claimed_job.job, return_value, backend_alias)
     for claimed_job, return_value, backend_alias in seen
-  ] == [(job.id, "complete-object", "default")]
-  assert isinstance(seen[0][0], Job)
+  ] == [(job, "complete-object", "default")]
 
 
 def test_complete_claimed_job_uses_loaded_job_without_select_related(monkeypatch):
