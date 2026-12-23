@@ -110,8 +110,9 @@ def test_job_that_cannot_run_or_store_its_result_is_finished_as_failed(sent, tas
   assert result.task.module_path == task_path
 
 
-def test_task_module_that_breaks_on_import_still_has_a_result(sent, tmp_path, monkeypatch):
-  (tmp_path / "broken_tasks.py").write_text("raise RuntimeError('missing setting')\n")
+@pytest.mark.parametrize("error", ["RuntimeError", "SystemExit"])
+def test_task_module_that_breaks_on_import_still_has_a_result(sent, tmp_path, monkeypatch, error):
+  (tmp_path / "broken_tasks.py").write_text(f"raise {error}('missing setting')\n")
   monkeypatch.syspath_prepend(tmp_path)
   job = make_raw_ready_job(task_path="broken_tasks.sync")
 

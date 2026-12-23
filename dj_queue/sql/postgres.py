@@ -319,11 +319,20 @@ def consume_ready_and_create_claimed_executions(alias, ready_rows, *, process, c
     return [row[0] for row in cursor.fetchall()]
 
 
-def delete_claimed_and_finish_job_if_no_execution_state(alias, job, return_value, *, finished_at):
+def delete_claimed_and_finish_job_if_no_execution_state(
+  alias, job, return_value, *, finished_at, held_by_any_process, process_id
+):
   connection = connections[alias]
   quote = connection.ops.quote_name
   claimed_table = quote(ClaimedExecution._meta.db_table)
   claimed_job_id_column = quote(ClaimedExecution._meta.get_field("job").column)
+  process_id_column = quote(ClaimedExecution._meta.get_field("process").column)
+  # a claim without a process belongs to a caller whose process row was deleted
+  held_claim = (
+    f"{claimed_table}.{claimed_job_id_column} = %(job_id)s AND (%(held_by_any_process)s "
+    f"OR {claimed_table}.{process_id_column} IS NULL "
+    f"OR {claimed_table}.{process_id_column} = %(process_id)s::bigint)"
+  )
   jobs_table = quote(Job._meta.db_table)
   job_id_column = quote(Job._meta.get_field("id").column)
   backend_alias_column = quote(Job._meta.get_field("backend_alias").column)
@@ -363,11 +372,11 @@ def delete_claimed_and_finish_job_if_no_execution_state(alias, job, return_value
               AND {jobs_table}.{backend_alias_column} = %(backend_alias)s
           ) AND {state_checks} AS completable
         FROM {claimed_table}
-        WHERE {claimed_table}.{claimed_job_id_column} = %(job_id)s
+        WHERE {held_claim}
       ),
       deleted_claim AS (
         DELETE FROM {claimed_table}
-        WHERE {claimed_table}.{claimed_job_id_column} = %(job_id)s
+        WHERE {held_claim}
           AND (SELECT claim.completable FROM claim)
         RETURNING {claimed_table}.{claimed_job_id_column}
       ),
@@ -394,6 +403,8 @@ def delete_claimed_and_finish_job_if_no_execution_state(alias, job, return_value
         "return_value": prepared_return_value,
         "worker_ids": prepared_worker_ids,
         "started_at": job.started_at,
+        "held_by_any_process": held_by_any_process,
+        "process_id": process_id,
       },
     )
     return cursor.fetchone()

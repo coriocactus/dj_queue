@@ -114,8 +114,10 @@ def task_result_for_execution(
 def task_for_job(job):
   try:
     task = import_string(job.task_path)
-  except Exception:
-    # a task module can fail to import with any error
+  except KeyboardInterrupt:
+    raise
+  except BaseException:
+    # a task module can fail to import with any error, or exit
     return _unavailable_task_for_job(job)
   if not isinstance(task, Task):
     return _unavailable_task_for_job(job)

@@ -5,6 +5,7 @@ from copy import copy
 from uuid import UUID
 
 from django.db import transaction
+from django.db.models import Q
 from django.tasks import TaskContext
 from django.utils import timezone
 from django.utils.module_loading import import_string
@@ -42,24 +43,25 @@ def execute_claimed_job(
   backend_alias: str = "default",
   config=None,
 ) -> Job:
-  claimed_job = None
   if isinstance(job, ClaimedJob):
     claimed_job = job
-    job = claimed_job.job
-  elif not isinstance(job, Job):
-    claimed_job = _load_claimed_job(job, config=resolve_backend_config(backend_alias, config))
-    job = claimed_job.job
-
+  else:
+    job_id = job
+    if isinstance(job, Job):
+      job_id, backend_alias = job.pk, job.backend_alias
+    claimed_job = _load_claimed_job(job_id, config=resolve_backend_config(backend_alias, config))
+  job = claimed_job.job
   config = resolve_backend_config(job.backend_alias, config)
-  claim = job if claimed_job is None else claimed_job
   task = None
   try:
     task = import_string(job.task_path)
     args = list(job.payload.get("args", []))
     kwargs = dict(job.payload.get("kwargs", {}))
-  except Exception as exc:
+  except KeyboardInterrupt:
+    raise
+  except BaseException as exc:
     return _execution_failure_outcome(
-      claim, exc, task=task, failure_kind="task_import", config=config
+      claimed_job, exc, task=task, failure_kind="task_import", config=config
     )
 
   try:
@@ -69,10 +71,10 @@ def execute_claimed_job(
   except BaseException as exc:
     # a task that exits or cancels itself has failed, and must not take its worker with it
     return _execution_failure_outcome(
-      claim, exc, task=task, failure_kind="task_execution", config=config
+      claimed_job, exc, task=task, failure_kind="task_execution", config=config
     )
 
-  return _store_return_value(claim, return_value, task=task, config=config)
+  return _store_return_value(claimed_job, return_value, task=task, config=config)
 
 
 async def aexecute_claimed_job(claimed_job, *, config, call_task, run_sync):
@@ -105,7 +107,9 @@ def _begin_attempt(claimed_job, config):
     kwargs = dict(job.payload.get("kwargs", {}))
     failure_kind = "task_execution"
     args = _begin_call(task, claimed_job, job, args, config=config)
-  except Exception as exc:
+  except KeyboardInterrupt:
+    raise
+  except BaseException as exc:
     _execution_failure_outcome(
       claimed_job, exc, task=task, failure_kind=failure_kind, config=config
     )
@@ -188,6 +192,7 @@ def complete_claimed_job(job, return_value, *, config, task=None):
         alias,
         completed,
         return_value,
+        claimed_job=claimed_job,
         finished_at=timezone.now(),
       )
       return completed
@@ -201,13 +206,14 @@ def complete_claimed_job(job, return_value, *, config, task=None):
             alias,
             completed,
             return_value,
+            claimed_job=claimed_job,
             finished_at=now,
           )
         else:
-          _delete_claimed_execution(alias, job.id)
+          _delete_claimed_execution(alias, job, claimed_job)
           _finish_job_if_no_execution_state(alias, completed, return_value, finished_at=now)
       else:
-        _delete_claimed_execution(alias, job.id)
+        _delete_claimed_execution(alias, job, claimed_job)
         _delete_job_if_no_execution_state(alias, job)
         completed.finished_at = now
         completed.return_value = return_value
@@ -247,7 +253,7 @@ def fail_claimed_job(
 
   def fail_transition():
     with transaction.atomic(using=alias):
-      _delete_claimed_execution(alias, job.id)
+      _delete_claimed_execution(alias, job, claimed_job)
       Job.objects.using(alias).filter(pk=job.pk).update(
         worker_ids=job.worker_ids, started_at=job.started_at, updated_at=now
       )
@@ -330,8 +336,13 @@ def _resolve_claimed_job(job, *, config):
     raise ClaimedExecution.DoesNotExist from exc
 
 
-def _delete_claimed_execution(alias, job_id):
-  deleted, _ = ClaimedExecution.objects.using(alias).filter(job_id=job_id).delete()
+def _delete_claimed_execution(alias, job, claimed_job):
+  claims = ClaimedExecution.objects.using(alias).filter(job_id=job.id)
+  if claimed_job is not None:
+    # recovery can have failed this claim and a retry can have given the job to another worker,
+    # while a claim without a process is this one after its process row was deleted
+    claims = claims.filter(Q(process_id=claimed_job.process_id) | Q(process_id=None))
+  deleted, _ = claims.delete()
   if not deleted:
     raise ClaimedExecution.DoesNotExist
 
@@ -354,12 +365,16 @@ def _delete_job_if_no_execution_state(alias, job):
     raise EnqueueError(f"job {job.id} already has an execution-state row")
 
 
-def _delete_claimed_and_finish_job_if_no_execution_state(alias, job, return_value, *, finished_at):
+def _delete_claimed_and_finish_job_if_no_execution_state(
+  alias, job, return_value, *, claimed_job, finished_at
+):
   finished, conflicted = backend_sql(alias).delete_claimed_and_finish_job_if_no_execution_state(
     alias,
     job,
     return_value,
     finished_at=finished_at,
+    held_by_any_process=claimed_job is None,
+    process_id=None if claimed_job is None else claimed_job.process_id,
   )
   if conflicted:
     raise EnqueueError(f"job {job.id} already has an execution-state row")
