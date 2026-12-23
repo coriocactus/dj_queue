@@ -5,11 +5,12 @@
 - **`django.tasks` backend** with scheduling, priorities, and result storage
 - **State-table data model** with `SKIP LOCKED` claiming
 - **Supervised runtime** with fork and async modes
-- **Recurring tasks, concurrency controls, and queue operations**
+- **Automatic retries, recurring tasks, concurrency controls, and queue operations**
+- **Thread workers, and coroutine workers for `async def` tasks**
 
 ## How dj_queue compares
 
-*Last updated: October 2026*
+*Last updated: December 2026*
 
 **Celery (Redis / RabbitMQ / other brokers)**
 
@@ -98,11 +99,11 @@
 ### When to use something else
 
 - **Celery**: you need canvas workflows, broad broker support, or already run Redis/RabbitMQ
-- **Procrastinate**: you're PostgreSQL-only, want async workers, and don't need `django.tasks`
+- **Procrastinate**: you're PostgreSQL-only and want a framework-agnostic asyncio queue without `django.tasks`
 - **RQ**: you already run Redis or Valkey and want simplicity over tight Django integration
 - **Huey**: you want a lightweight queue with pipelines, chords, and rate limits
 - **django-tasks-db**: you want the smallest possible database-backed `django.tasks` backend
-- **django-ox**: you want automatic retries and crash recovery in a single-table database queue
+- **django-ox**: you want batches, unique tasks, or workflows in a single-table database queue
 - **django-database-task**: you run workers from cron or an enterprise job scheduler
 - **django-absurd**: you're PostgreSQL-only and want durable, checkpointed workflows
 - **Solid Queue**: you are a Railshead
