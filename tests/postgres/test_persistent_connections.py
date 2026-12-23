@@ -1,23 +1,34 @@
+"""Tests that the connection estimate matches what a running supervisor holds."""
+
 import gc
 import threading
 
 import pytest
 from django.db import connection, connections
+from django.tasks import task
 
 from dj_queue.models import Job, Process
 from dj_queue.runtime.connection_budget import estimate_persistent_connections
 from dj_queue.runtime.supervisor import AsyncSupervisor
 from tests.factories import wait_until
-from tests.tasks import sleep_for
 
 pytestmark = [pytest.mark.postgres, pytest.mark.django_db(transaction=True)]
+
+
+all_worker_threads = threading.Barrier(6, timeout=10)
+
+
+@task
+def meet():
+  all_worker_threads.wait()
 
 
 def other_database_connections():
   with connection.cursor() as cursor:
     cursor.execute(
       "SELECT count(*) FROM pg_stat_activity "
-      "WHERE datname = current_database() AND pid <> pg_backend_pid()"
+      "WHERE datname = current_database() AND pid <> pg_backend_pid() "
+      "AND backend_type = 'client backend'"
     )
     return cursor.fetchone()[0]
 
@@ -31,7 +42,7 @@ def test_persistent_connection_estimate_matches_a_running_async_supervisor(monke
       "QUEUES": [],
       "OPTIONS": {
         "mode": "async",
-        "workers": [{"queues": "*", "threads": 3, "polling_interval": 0.05}] * 2,
+        "workers": [{"threads": 3, "prefetch_multiplier": 1, "polling_interval": 0.05}] * 2,
         "dispatchers": [{"polling_interval": 0.05}],
         "scheduler": {"dynamic_tasks_enabled": True, "polling_interval": 0.05},
         "process_heartbeat_interval": 0.05,
@@ -46,11 +57,10 @@ def test_persistent_connection_estimate_matches_a_running_async_supervisor(monke
 
   try:
     wait_until(lambda: Process.objects.count() == 5)
-    # two rounds so every worker thread has run a job and kept its connection
-    for _round in range(2):
-      for _job in range(6):
-        sleep_for.enqueue(0.2)
-      wait_until(lambda: Job.objects.filter(finished_at__isnull=True).exists() is False)
+    # these jobs end only together, so each of the six threads runs one and keeps its connection
+    for _job in range(6):
+      meet.enqueue()
+    wait_until(lambda: Job.objects.filter(finished_at__isnull=False).count() == 6)
 
     estimate = estimate_persistent_connections(supervisor.config)
     assert estimate == 18
