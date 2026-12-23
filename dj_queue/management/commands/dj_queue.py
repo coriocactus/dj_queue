@@ -1,3 +1,5 @@
+"""Starts the queue runtime."""
+
 import math
 import sys
 import time
@@ -8,6 +10,8 @@ from django.db import connections
 from django.db.migrations.executor import MigrationExecutor
 
 from dj_queue.config import load_backend_config
+from dj_queue.runtime.base import DJ_QUEUE_VERSION
+from dj_queue.runtime.development import DevelopmentRuntime
 from dj_queue.runtime.supervisor import AsyncSupervisor, ForkSupervisor
 
 MIGRATION_WAIT_TIMEOUT = 60
@@ -17,6 +21,24 @@ MIGRATION_WAIT_INTERVAL = 0.5
 def build_supervisor(config):
   supervisor_class = AsyncSupervisor if config.mode == "async" else ForkSupervisor
   return supervisor_class(config)
+
+
+def startup_line(config):
+  processes = sum(worker.processes for worker in config.workers)
+  topology = ", ".join(
+    f"{count} {kind}" if count == 1 else f"{count} {kind}s"
+    for count, kind in (
+      (processes, "worker"),
+      (len(config.dispatchers), "dispatcher"),
+      (int(config.scheduler is not None), "scheduler"),
+    )
+    if count
+  )
+  vendor = connections[config.database_alias].display_name
+  return (
+    f"dj_queue {DJ_QUEUE_VERSION} | backend {config.backend_alias} | "
+    f"database {config.database_alias} ({vendor}) | {config.mode} | {topology}"
+  )
 
 
 def wait_for_dj_queue_migrations(
@@ -95,6 +117,11 @@ class Command(BaseCommand):
       help="start without the scheduler",
     )
     parser.add_argument(
+      "--dev",
+      action="store_true",
+      help="run everything in one process and restart it when code changes",
+    )
+    parser.add_argument(
       "--migration-wait-timeout",
       type=float,
       default=MIGRATION_WAIT_TIMEOUT,
@@ -110,6 +137,20 @@ class Command(BaseCommand):
     }
     if options["skip_recurring"] is not None:
       cli_overrides["skip_recurring"] = options["skip_recurring"]
+    if options["dev"]:
+      if options["mode"] == "fork":
+        raise CommandError("--dev runs in one process and cannot be combined with --mode fork")
+      cli_overrides["mode"] = "async"
+      DevelopmentRuntime(lambda: self._prepare(options, cli_overrides)).run()
+      return
+    supervisor = build_supervisor(self._prepare(options, cli_overrides))
+    stopped_on_request = supervisor.run()
+    if isinstance(supervisor, AsyncSupervisor):
+      supervisor.wait_for_coroutines()
+    if not stopped_on_request:
+      sys.exit(1)
+
+  def _prepare(self, options, cli_overrides):
     try:
       config = load_backend_config(
         options["backend"],
@@ -122,5 +163,7 @@ class Command(BaseCommand):
       )
     except ImproperlyConfigured as exc:
       raise CommandError(str(exc)) from exc
-    if not build_supervisor(config).run():
-      sys.exit(1)
+    if options["verbosity"] > 0:
+      self.stdout.write(startup_line(config))
+      self.stdout.flush()
+    return config

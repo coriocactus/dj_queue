@@ -107,7 +107,9 @@ Start the runtime supervisor:
 python manage.py dj_queue
 ```
 
-With the default configuration, this starts one supervisor with one worker (`3` threads, all queues `"*"`), one dispatcher, and a scheduler (because finished-job cleanup is on by default).
+While you develop, use `python manage.py dj_queue --dev`. It restarts when your code changes.
+
+With the default configuration, the command starts one supervisor with one worker (`3` threads, all queues `"*"`), one dispatcher, and a scheduler (because finished-job cleanup is on by default).
 
 Enqueue the task and read its persisted result:
 
@@ -120,6 +122,12 @@ print(fresh.status, fresh.return_value)
 ```
 
 Once a worker executes the job, `fresh.status` is `TaskResultStatus.SUCCESSFUL` and `fresh.return_value` is `10`.
+
+Guides:
+
+- [Tutorial](docs/tutorial.md): build a small project with a task, a retry, and a schedule
+- [Test your tasks](docs/testing.md)
+- [Deploy to production](docs/deploy.md)
 
 ## Concepts
 
@@ -255,7 +263,7 @@ Exceptions defined in `dj_queue.exceptions`:
 
 ```bash
 python manage.py dj_queue [--backend BACKEND] [--config CONFIG] [--mode {fork,async}] \
-  [--only-work | --only-dispatch] [--skip-recurring] [--migration-wait-timeout SECONDS]
+  [--only-work | --only-dispatch] [--skip-recurring] [--dev] [--migration-wait-timeout SECONDS]
 ```
 
 Before starting runners, `dj_queue` checks the backend's configured `database_alias` for unapplied `dj_queue` migrations and polls every `0.5s` up to `--migration-wait-timeout` seconds so rolling deployments can finish `migrate` concurrently. If pending migrations remain at the deadline, the command exits with `CommandError`. See [Precedence and validation](#precedence-and-validation) for how CLI flags interact with environment variables and settings.
@@ -268,6 +276,7 @@ Before starting runners, `dj_queue` checks the backend's configured `database_al
 | `--only-work` | `bool` | `False` | Start workers only, without dispatchers or scheduler; cannot be combined with `--only-dispatch`. |
 | `--only-dispatch` | `bool` | `False` | Start dispatchers only, without workers or scheduler; cannot be combined with `--only-work`. |
 | `--skip-recurring` | `bool \| None` | `None` | Suppress the scheduler even when recurring or cleanup work is configured. |
+| `--dev` | `bool` | `False` | Development mode: run everything in one process and restart it when code changes. Jobs that an earlier run on this machine left behind are failed at startup. Do not use it in production, and do not combine it with `--mode fork`. |
 | `--migration-wait-timeout` | `float` | `60` | Seconds (`>= 0`) to wait for pending `dj_queue` migrations on `database_alias` (`0` fails immediately). |
 
 ### Supervision modes and topology
@@ -603,6 +612,19 @@ Deletes at most `--batch-size` rows per row class in one invocation and prints a
 | `--task-path` | `str \| None` | `None` | Restrict finished- and failed-job deletion to one `task_path`. |
 | `--task-key` | `str \| None` | `None` | Restrict recurring-execution deletion to one `task_key`. |
 
+### Running jobs in tests
+
+`dj_queue.testing.run_pending_jobs()` runs ready jobs in the calling thread until none are left, including jobs that those jobs enqueue. It returns one `TaskResult` for each attempt. See [Test your tasks](docs/testing.md).
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `queues` | `str \| Sequence[str] \| None` | `None` | Queue selectors to run; `None` runs every queue. |
+| `backend_alias` | `str` | `"default"` | Backend alias to run. |
+| `raise_errors` | `bool` | `True` | Raise the exception of a job that fails for good. |
+| `max_jobs` | `int` | `1000` | Raise `RuntimeError` when more jobs run, which stops jobs that enqueue each other forever. |
+
+Scheduled jobs and retries run only when they are due.
+
 ## Admin dashboard
 
 When `django.contrib.admin` is installed, `dj_queue` mounts a backend-aware dashboard at `/admin/dj_queue/dashboard/` alongside read-only model changelists and detail views for `Job`, `FailedExecution`, `Process`, `RecurringTask`, `Pause`, and `Semaphore`.
@@ -633,6 +655,16 @@ When `django.contrib.admin` is installed, `dj_queue` mounts a backend-aware dash
 ![dj_queue admin dashboard - queue](docs/dashboard-queue.png)
 
 ## Monitoring and health
+
+### System checks
+
+`python manage.py check` reports problems with the queue configuration:
+
+| ID | Level | Description |
+|---|---|---|
+| `dj_queue.E001` | Error | `TASKS` contains an invalid `dj_queue` configuration. |
+| `dj_queue.W001` | Warning, with `--deploy` | Workers open a new connection to the queue database for every job. |
+| `dj_queue.W002` | Warning | The queue has its own database and `DATABASE_ROUTERS` does not route to it. |
 
 ### Health check command
 

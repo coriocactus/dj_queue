@@ -215,6 +215,22 @@ def load_allowed_queues(
   return _as_string_tuple(backend_block.get("QUEUES", []), f"TASKS[{backend_alias!r}]['QUEUES']")
 
 
+def database_alias_of_invalid_config(backend_alias: str) -> str:
+  """Read the queue database without validating any other option."""
+  options = _backend_block(getattr(settings, "TASKS", {}), backend_alias).get("OPTIONS")
+  sources = [options if isinstance(options, Mapping) else {}]
+  config_path = os.environ.get("DJ_QUEUE_CONFIG")
+  if config_path:
+    try:
+      sources.insert(0, _read_toml_options(config_path, backend_alias=backend_alias)[0])
+    except ImproperlyConfigured:
+      pass
+  for source in sources:
+    if isinstance(source.get("database_alias"), str):
+      return source["database_alias"]
+  return DEFAULT_OPTIONS["database_alias"]
+
+
 def _load_backend_config_uncached(
   backend_alias: str,
   cli_overrides: Mapping[str, Any],
@@ -350,6 +366,9 @@ def configured_backend_aliases(
   if not resolved_tasks_settings:
     return ("default",)
 
+  if not isinstance(resolved_tasks_settings, Mapping):
+    raise ImproperlyConfigured("TASKS must be a mapping")
+
   aliases = []
   for alias, backend_block in resolved_tasks_settings.items():
     if not isinstance(backend_block, Mapping):
@@ -407,6 +426,10 @@ def _resolved_options(
 def _load_toml_options(config_path: Any, *, backend_alias: str) -> dict[str, Any]:
   if not config_path:
     return {}
+  return _validated_toml_options(*_read_toml_options(config_path, backend_alias=backend_alias))
+
+
+def _read_toml_options(config_path: Any, *, backend_alias: str) -> tuple[dict[str, Any], str]:
 
   try:
     config_payload = tomllib.loads(Path(config_path).read_text(encoding="utf-8"))
@@ -419,7 +442,7 @@ def _load_toml_options(config_path: Any, *, backend_alias: str) -> dict[str, Any
 
   raw_backends = config_payload.get("backends")
   if raw_backends is None:
-    return _validated_toml_options(config_payload, "DJ_QUEUE_CONFIG")
+    return config_payload, "DJ_QUEUE_CONFIG"
 
   if len(config_payload) != 1:
     raise ImproperlyConfigured(
@@ -430,13 +453,10 @@ def _load_toml_options(config_path: Any, *, backend_alias: str) -> dict[str, Any
 
   backend_options = raw_backends.get(backend_alias)
   if backend_options is None:
-    return {}
+    return {}, "DJ_QUEUE_CONFIG"
   if not isinstance(backend_options, Mapping):
     raise ImproperlyConfigured(f"DJ_QUEUE_CONFIG backends[{backend_alias!r}] must be a mapping")
-  return _validated_toml_options(
-    dict(backend_options),
-    f"DJ_QUEUE_CONFIG backends[{backend_alias!r}]",
-  )
+  return dict(backend_options), f"DJ_QUEUE_CONFIG backends[{backend_alias!r}]"
 
 
 def _validated_toml_options(options: Mapping[str, Any], setting_name: str) -> dict[str, Any]:

@@ -1,3 +1,5 @@
+"""Tests for the management commands."""
+
 from datetime import timedelta
 from io import StringIO
 from types import SimpleNamespace
@@ -70,6 +72,36 @@ def test_dj_queue_command_honors_skip_recurring_environment(monkeypatch):
   call_command("dj_queue")
   assert configs[0].skip_recurring is True
   assert configs[0].scheduler is None
+
+
+def test_dj_queue_command_names_what_it_starts(monkeypatch):
+  monkeypatch.setattr(
+    "dj_queue.management.commands.dj_queue.build_supervisor",
+    lambda config: SimpleNamespace(run=lambda: True),
+  )
+  out = StringIO()
+
+  call_command("dj_queue", stdout=out)
+
+  assert out.getvalue() == (
+    f"dj_queue {DJ_QUEUE_VERSION} | backend default | "
+    f"database default ({connections['default'].display_name}) | fork | "
+    "1 worker, 1 dispatcher, 1 scheduler\n"
+  )
+
+
+def test_dj_queue_command_runs_development_mode_in_one_process(monkeypatch):
+  modes = []
+  monkeypatch.setattr(
+    "dj_queue.management.commands.dj_queue.DevelopmentRuntime",
+    lambda load_config: SimpleNamespace(run=lambda: modes.append(load_config().mode)),
+  )
+
+  call_command("dj_queue", "--dev", stdout=StringIO())
+  with pytest.raises(CommandError, match="cannot be combined with --mode fork"):
+    call_command("dj_queue", "--dev", "--mode", "fork")
+
+  assert modes == ["async"]
 
 
 def test_dj_queue_command_starts_default_runtime(monkeypatch):
@@ -281,7 +313,10 @@ def test_dj_queue_command_uses_selected_backend_toml_overlay(monkeypatch, settin
   )
   monkeypatch.setattr("dj_queue.management.commands.dj_queue.build_supervisor", build_supervisor)
 
-  call_command("dj_queue", "--backend", "secondary", "--config", str(config_path))
+  # its database is not configured here, so there is no vendor to name in the startup line
+  call_command(
+    "dj_queue", "--backend", "secondary", "--config", str(config_path), "--verbosity", "0"
+  )
 
   config = captured[0]
   assert config.backend_alias == "secondary"

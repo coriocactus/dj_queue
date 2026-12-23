@@ -1,4 +1,12 @@
-from dj_queue.config import configured_backend_aliases, load_backend_config
+"""Routes the dj_queue models to the configured queue database."""
+
+from django.core.exceptions import ImproperlyConfigured
+
+from dj_queue.config import (
+  configured_backend_aliases,
+  database_alias_of_invalid_config,
+  load_backend_config,
+)
 
 
 class DjQueueRouter:
@@ -32,4 +40,17 @@ class DjQueueRouter:
     return None
 
   def _database_aliases(self):
-    return {load_backend_config(alias).database_alias for alias in configured_backend_aliases()}
+    try:
+      aliases = configured_backend_aliases()
+    except ImproperlyConfigured:
+      # nothing names a queue database, which the system check reports
+      return set()
+    return {_database_alias(alias) for alias in aliases}
+
+
+def _database_alias(backend_alias):
+  try:
+    return load_backend_config(backend_alias).database_alias
+  except ImproperlyConfigured:
+    # the system check reports the error, and it can only run while the router answers
+    return database_alias_of_invalid_config(backend_alias)
