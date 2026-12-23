@@ -3,6 +3,8 @@
 import json
 import threading
 import time
+from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from django.db import connections
@@ -152,6 +154,42 @@ def test_worker_wakes_on_notify():
 
   assert thread.is_alive() is False
   assert elapsed < 0.3
+
+
+@pytest.mark.django_db(transaction=True)
+def test_idle_worker_polls_slowly_once_notifications_arrive():
+  worker = make_worker()
+  worker.wakeup_backend = NotifyWakeupBackend(
+    queues=("*",), wake_up=worker.sleeper.wake_up, config=load_backend_config()
+  )
+  worker.start()
+  try:
+    worker.poll_once()
+    assert worker.polling_interval == worker.config.polling_interval
+
+    # a queue that this worker does not serve proves delivery just as well
+    notify_ready_queues(("elsewhere",), config=load_backend_config())
+    wait_until(lambda: worker.wakeup_backend.receives_notifications)
+    assert worker.polling_interval == 1
+
+    echo.enqueue("work")
+    assert len(worker.poll_once()) == 1
+    assert worker.polling_interval == worker.config.polling_interval
+
+    worker.wakeup_backend._close_connection()
+    assert worker.wakeup_backend.receives_notifications is False
+  finally:
+    worker.stop()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_slow_idle_polling_never_shortens_a_longer_interval():
+  worker = make_worker()
+  worker.config = replace(worker.config, polling_interval=5)
+  worker.wakeup_backend = SimpleNamespace(receives_notifications=True)
+  worker._idle = True
+
+  assert worker.polling_interval == 5
 
 
 @pytest.mark.django_db(transaction=True)

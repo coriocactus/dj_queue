@@ -35,6 +35,8 @@ class Supervisor(BaseRunner):
   process_kind = "Supervisor"
   hook_prefix = "supervisor"
   polling_interval = 0.1
+  # housekeeping runs about once a minute, too rarely to hold a connection for it
+  keeps_connection = False
 
   def __init__(self, config, *, standalone=True, **kwargs):
     super().__init__(config, backend_config=config, **kwargs)

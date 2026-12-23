@@ -12,6 +12,7 @@ from django.db.utils import OperationalError
 
 from dj_queue.config import load_backend_config
 
+RUNNER_CONNECTION_MAX_AGE = 60
 TRANSIENT_DATABASE_RETRY_ATTEMPTS = 3
 TRANSIENT_DATABASE_RETRY_SLEEP_BASE = 0.01
 TRANSIENT_DATABASE_ERROR_SQLSTATES = {
@@ -124,6 +125,35 @@ def close_connections_before_fork():
     # closing a pooled connection only returns it to its pool, which stays open
     if connection.vendor == "postgresql":
       connection.close_pool()
+
+
+@contextmanager
+def connection_kept_open(alias):
+  """Let this thread reuse its connection where Django would close it after every use.
+
+  Only for loops that run no project code, whose session state would otherwise outlive a job.
+  """
+  connection = connections[alias]
+  settings = connection.settings_dict
+  if (
+    settings["CONN_MAX_AGE"] != 0
+    or settings["OPTIONS"].get("pool")
+    or database_capabilities(alias).uses_serialized_writes
+  ):
+    yield
+    return
+
+  # connection wrappers belong to one thread, so the copy leaves every other thread as configured
+  connection.settings_dict = {
+    **settings,
+    "CONN_MAX_AGE": RUNNER_CONNECTION_MAX_AGE,
+    "CONN_HEALTH_CHECKS": True,
+  }
+  try:
+    yield
+  finally:
+    connection.settings_dict = settings
+    connection.close()
 
 
 def owns_transaction(using=DEFAULT_DB_ALIAS):

@@ -1,3 +1,5 @@
+"""The lifecycle that every long-running runner shares."""
+
 import os
 import secrets
 import socket
@@ -11,7 +13,7 @@ from django.db import close_old_connections
 from django.db.utils import OperationalError
 from django.utils import timezone
 
-from dj_queue.db import database_capabilities
+from dj_queue.db import connection_kept_open, database_capabilities
 from dj_queue.hooks import fire_hooks
 from dj_queue.models import Process
 from dj_queue.runtime.errors import handle_thread_error
@@ -69,6 +71,7 @@ def sqlite_retry(operation, *, alias, timeout=1):
 class BaseRunner:
   process_kind = "Runner"
   hook_prefix = "runner"
+  keeps_connection = True
 
   def __init__(
     self,
@@ -124,6 +127,12 @@ class BaseRunner:
       close_old_connections()
 
   def run_poll_loop(self):
+    if not self.keeps_connection:
+      return self._poll_until_stopped()
+    with connection_kept_open(self.backend_config.database_alias):
+      return self._poll_until_stopped()
+
+  def _poll_until_stopped(self):
     while self._should_continue_handled():
       if not self._poll_once_handled():
         return False

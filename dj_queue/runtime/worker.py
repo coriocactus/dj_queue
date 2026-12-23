@@ -15,6 +15,8 @@ from dj_queue.runtime.errors import handle_thread_error
 from dj_queue.runtime.notify import build_wakeup_backend
 from dj_queue.runtime.pool import WorkerPool
 
+NOTIFIED_IDLE_INTERVAL = 1.0
+
 
 class Worker(BaseRunner):
   process_kind = "Worker"
@@ -24,6 +26,7 @@ class Worker(BaseRunner):
     super().__init__(config, **kwargs)
     self.pool = pool or WorkerPool(config.threads, wake_up=self.sleeper.wake_up)
     self._submitted_jobs = {}
+    self._idle = False
     self.wakeup_backend = wakeup_backend or build_wakeup_backend(
       queues=config.queues,
       wake_up=self.sleeper.wake_up,
@@ -34,6 +37,12 @@ class Worker(BaseRunner):
     process = super().start()
     self.wakeup_backend.start()
     return process
+
+  @property
+  def polling_interval(self):
+    if self._idle and self.wakeup_backend.receives_notifications:
+      return max(self.config.polling_interval, NOTIFIED_IDLE_INTERVAL)
+    return self.config.polling_interval
 
   def poll_once(self):
     if self.stop_requested():
@@ -54,6 +63,8 @@ class Worker(BaseRunner):
         backend_alias=self.backend_alias,
         config=self.backend_config,
       )
+
+    self._idle = not claimed_jobs
 
     submitted_jobs = []
     for claimed_job in claimed_jobs:

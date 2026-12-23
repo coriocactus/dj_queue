@@ -1,3 +1,5 @@
+"""Sends PostgreSQL notifications and wakes workers that listen for them."""
+
 import json
 import threading
 
@@ -16,6 +18,8 @@ NOTIFY_RECONNECT_MAX_DELAY = 5.0
 
 
 class NoopWakeupBackend:
+  receives_notifications = False
+
   def start(self):
     return None
 
@@ -41,6 +45,9 @@ class NotifyWakeupBackend:
     self._connection = None
     self._watcher = None
     self._stop_event = threading.Event()
+    # true once the current connection has delivered one, since LISTEN also succeeds through
+    # proxies that never deliver any
+    self.receives_notifications = False
 
   def start(self):
     if self._watcher is not None:
@@ -88,6 +95,7 @@ class NotifyWakeupBackend:
       try:
         notifications = connection.notifies(timeout=0.5, stop_after=1)
         for notification in notifications:
+          self.receives_notifications = True
           if any_queue_matches_selectors(
             _queue_names_from_payload(notification.payload), self.queues
           ):
@@ -122,6 +130,7 @@ class NotifyWakeupBackend:
     return connection
 
   def _close_connection(self):
+    self.receives_notifications = False
     connection = self._connection
     if connection is None:
       return
