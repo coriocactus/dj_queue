@@ -1,3 +1,5 @@
+"""Builds, checks, and consumes execution-state rows for the operations."""
+
 from django.db.models import Q
 
 from dj_queue.db import database_capabilities
@@ -233,12 +235,13 @@ def _blocked_execution_fields(
   return fields
 
 
-def _failed_execution_row(job, error, *, traceback_text=""):
+def _failed_execution_row(job, error, *, traceback_text="", retry_at=None):
   return FailedExecution(
     job_id=job.id,
     exception_class=exception_path(error),
     message=str(error),
     traceback=traceback_text,
+    retry_at=retry_at,
   )
 
 

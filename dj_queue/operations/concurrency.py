@@ -548,7 +548,7 @@ def report_dispatch_policy_failures(failures, *, config):
       exception_class=exception_path(error),
       message=str(error),
     )
-  send_tasks_failed_on_commit(failures, config=config)
+  send_tasks_failed_on_commit([(job, error, None) for job, error in failures], config=config)
 
 
 def _blocked_concurrency_settings(job, task_settings, *, config):

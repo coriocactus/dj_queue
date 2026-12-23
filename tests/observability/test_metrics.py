@@ -34,7 +34,8 @@ def test_metric_families_project_snapshot_without_prometheus_dependency():
           "by_kind": {"Worker": {"live": 1, "stale": 0}},
         },
         failed_metrics={
-          "count": 1,
+          "count": 3,
+          "awaiting_retry_count": 2,
           "oldest_created_at": None,
           "oldest_age_seconds": 30.0,
           "retention_seconds": 60,
@@ -59,7 +60,10 @@ def test_metric_families_project_snapshot_without_prometheus_dependency():
     MetricSample(labels=("default", "alpha"), value=4.5)
     in by_name["dj_queue_queue_latency_seconds"].samples
   )
-  assert by_name["dj_queue_failed_jobs"].samples == (MetricSample(labels=("default",), value=1),)
+  assert by_name["dj_queue_failed_jobs"].samples == (MetricSample(labels=("default",), value=3),)
+  assert by_name["dj_queue_failed_jobs_awaiting_retry"].samples == (
+    MetricSample(labels=("default",), value=2),
+  )
   assert by_name["dj_queue_failed_job_oldest_age_seconds"].samples == (
     MetricSample(labels=("default",), value=30.0),
   )
@@ -110,6 +114,11 @@ def test_metric_family_metadata_and_empty_input_do_not_load_snapshots(monkeypatc
     ("dj_queue_process_rows", "Current process row count by backend", ("backend",)),
     ("dj_queue_failed_jobs", "Current failed job count by backend", ("backend",)),
     (
+      "dj_queue_failed_jobs_awaiting_retry",
+      "Current failed job count with a scheduled retry by backend",
+      ("backend",),
+    ),
+    (
       "dj_queue_failed_job_oldest_age_seconds",
       "Age of the oldest failed job by backend",
       ("backend",),
@@ -159,6 +168,7 @@ def test_metric_samples_preserve_iterator_order_zeroes_and_database_scope(monkey
     },
     failed_metrics={
       "count": 0,
+      "awaiting_retry_count": 0,
       "oldest_age_seconds": 0,
       "retention_seconds": 0,
       "over_retention_count": 0,
@@ -168,7 +178,12 @@ def test_metric_samples_preserve_iterator_order_zeroes_and_database_scope(monkey
     first,
     backend_alias="a",
     semaphore_rows=({},),
-    failed_metrics={"count": 1, "oldest_age_seconds": None, "retention_seconds": None},
+    failed_metrics={
+      "count": 1,
+      "awaiting_retry_count": 0,
+      "oldest_age_seconds": None,
+      "retention_seconds": None,
+    },
   )
   third = replace(first, backend_alias="m", queue_database_alias="separate", failed_metrics=None)
   snapshots = (first, second, third)

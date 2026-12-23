@@ -317,6 +317,7 @@
                         {% elif state == "failed" %}
                           <td>{{ job.failed_execution.exception_class }}</td>
                           <td>{{ job.failed_execution.message }}</td>
+                          <td>{{ job.failed_execution.retry_at|date:"Y-m-d H:i:s"|default:"-" }}</td>
                         {% elif state == "finished" %}
                           <td>{{ job.finished_at|date:"Y-m-d H:i:s" }}</td>
                           <td><code>{{ job.return_value }}</code></td>

@@ -51,15 +51,17 @@ def send_task_succeeded(job, *, task, claimed_job, config):
   )
 
 
-def send_task_failed(job, error, *, config, traceback_text="", task=None, claimed_job=None):
+def send_task_failed(
+  job, error, *, config, traceback_text="", task=None, claimed_job=None, retry_at=None
+):
   _send(
     task_finished,
     task_result_for_execution,
     job,
-    status=TaskResultStatus.FAILED,
+    status=TaskResultStatus.FAILED if retry_at is None else TaskResultStatus.READY,
     task=task,
     claimed_job=claimed_job,
-    finished_at=timezone.now(),
+    finished_at=timezone.now() if retry_at is None else None,
     error=error,
     traceback_text=traceback_text,
     config=config,
@@ -67,11 +69,11 @@ def send_task_failed(job, error, *, config, traceback_text="", task=None, claime
 
 
 def send_tasks_failed_on_commit(failures, *, config, traceback_text=""):
-  """Announce (job, error) entries once the transaction that failed them commits."""
+  """Announce (job, error, retry_at) entries once the transaction that failed them commits."""
 
   def send():
-    for job, error in failures:
-      send_task_failed(job, error, traceback_text=traceback_text, config=config)
+    for job, error, retry_at in failures:
+      send_task_failed(job, error, traceback_text=traceback_text, retry_at=retry_at, config=config)
 
   run_on_commit(send, using=config.database_alias)
 

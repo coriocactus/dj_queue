@@ -1,3 +1,5 @@
+"""The public Python API."""
+
 from collections.abc import Callable, Mapping
 from functools import partial
 from typing import Any, Literal, Self, TypeVar
@@ -21,6 +23,7 @@ from dj_queue.operations.jobs import (
 )
 from dj_queue.operations.queues import pause_queue, resume_queue
 from dj_queue.operations.recurring import schedule_recurring_task, unschedule_recurring_task
+from dj_queue.operations.retries import RetryPolicy
 from dj_queue.reads import queues
 
 __all__ = [
@@ -35,6 +38,7 @@ __all__ = [
   "discard_scheduled_jobs",
   "enqueue_on_commit",
   "execute_claimed_job",
+  "retry",
   "retry_failed_job",
   "retry_failed_jobs",
   "schedule_failed_job_retry",
@@ -59,6 +63,27 @@ def concurrency(
     if duration is not None:
       func.concurrency_duration = duration
     func.on_conflict = on_conflict
+    return target
+
+  return decorator
+
+
+def retry(
+  *,
+  max_attempts: int,
+  backoff: float = 5,
+  max_delay: float = 3600,
+  on: type[Exception] | tuple[type[Exception], ...] = Exception,
+) -> Callable[[_Decorated], _Decorated]:
+  policy = RetryPolicy(
+    max_attempts=max_attempts,
+    backoff=backoff,
+    max_delay=max_delay,
+    on=tuple(on) if isinstance(on, (list, tuple)) else (on,),
+  )
+
+  def decorator(target: _Decorated) -> _Decorated:
+    getattr(target, "func", target).retry_policy = policy
     return target
 
   return decorator

@@ -1,8 +1,11 @@
+"""Reads failed-job counts and ages for metrics and health."""
+
 from datetime import timedelta
 
 from django.db.models import (
   Count,
   Min,
+  Q,
 )
 from django.utils import timezone
 
@@ -26,7 +29,10 @@ def failed_job_metrics(*, backend_alias, now=None, retention_seconds=None):
     return metrics
 
   cutoff = now - timedelta(seconds=retention_seconds)
-  over_retention = _failed_job_aggregate(queryset.filter(created_at__lt=cutoff), now=now)
+  # cleanup keeps a job that waits for a retry, so it is never over retention
+  over_retention = _failed_job_aggregate(
+    queryset.filter(created_at__lt=cutoff, retry_at__isnull=True), now=now
+  )
   metrics["over_retention_count"] = over_retention["count"]
   metrics["oldest_over_retention_created_at"] = over_retention["oldest_created_at"]
   metrics["oldest_over_retention_age_seconds"] = over_retention["oldest_age_seconds"]
@@ -34,10 +40,15 @@ def failed_job_metrics(*, backend_alias, now=None, retention_seconds=None):
 
 
 def _failed_job_aggregate(queryset, *, now):
-  aggregate = queryset.aggregate(count=Count("id"), oldest_created_at=Min("created_at"))
+  aggregate = queryset.aggregate(
+    count=Count("id"),
+    awaiting_retry_count=Count("id", filter=Q(retry_at__isnull=False)),
+    oldest_created_at=Min("created_at"),
+  )
   oldest_created_at = aggregate["oldest_created_at"]
   return {
     "count": aggregate["count"],
+    "awaiting_retry_count": aggregate["awaiting_retry_count"],
     "oldest_created_at": oldest_created_at,
     "oldest_age_seconds": _age_seconds(now, oldest_created_at),
   }

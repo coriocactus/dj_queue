@@ -4,8 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from dj_queue.db import locked_queryset
-from dj_queue.exceptions import exception_path
-from dj_queue.log import event_logging_enabled, log_event
+from dj_queue.log import log_failed_attempt
 from dj_queue.models import (
   ClaimedExecution,
   FailedExecution,
@@ -16,6 +15,7 @@ from dj_queue.operations.concurrency import (
   release_concurrency_slot,
   release_recovered_concurrency_slots,
 )
+from dj_queue.operations.retries import next_retry_at, task_with_policy
 from dj_queue.operations.state_rows import (
   _ensure_job_ids_have_no_other_execution_state,
   _failed_execution_row,
@@ -168,8 +168,15 @@ def _fail_claimed_jobs(jobs, error, *, traceback_text, config):
 
   alias = config.database_alias
   job_ids = [job.id for job in jobs]
-  exception_class = exception_path(error)
-  message = str(error)
+  now = timezone.now()
+  failures = [
+    (
+      job,
+      error,
+      next_retry_at(task_with_policy(job), error, attempts=len(job.worker_ids), now=now),
+    )
+    for job in jobs
+  ]
 
   with transaction.atomic(using=alias):
     deleted, _ = ClaimedExecution.objects.using(alias).filter(job_id__in=job_ids).delete()
@@ -182,22 +189,16 @@ def _fail_claimed_jobs(jobs, error, *, traceback_text, config):
     )
     Job.objects.using(alias).bulk_update(jobs, ["worker_ids", "started_at", "updated_at"])
     FailedExecution.objects.using(alias).bulk_create(
-      [_failed_execution_row(job, error, traceback_text=traceback_text) for job in jobs]
+      [
+        _failed_execution_row(job, error, traceback_text=traceback_text, retry_at=retry_at)
+        for job, error, retry_at in failures
+      ]
     )
 
     for job in release_recovered_concurrency_slots(jobs, config=config):
       release_concurrency_slot(job, config=config)
 
-  if event_logging_enabled():
-    for job in jobs:
-      log_event(
-        "job.failed",
-        backend_alias=backend_alias,
-        job_id=str(job.id),
-        exception_class=exception_class,
-        message=message,
-      )
-  send_tasks_failed_on_commit(
-    [(job, error) for job in jobs], traceback_text=traceback_text, config=config
-  )
+  for job, _error, retry_at in failures:
+    log_failed_attempt(job, error, retry_at=retry_at, backend_alias=backend_alias)
+  send_tasks_failed_on_commit(failures, traceback_text=traceback_text, config=config)
   return jobs

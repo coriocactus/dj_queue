@@ -86,6 +86,7 @@ force-exclude = true
 "dj_queue/hooks.py" = ["BLE001"]
 "dj_queue/models/*.py" = ["RUF012"]
 "dj_queue/operations/execution.py" = ["BLE001"]
+"dj_queue/operations/retries.py" = ["BLE001"]
 "dj_queue/runtime/*.py" = ["BLE001"]
 "dj_queue/task_results.py" = ["BLE001"]
 "dj_queue/task_signals.py" = ["BLE001"]

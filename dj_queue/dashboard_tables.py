@@ -1,3 +1,5 @@
+"""Columns, sorting, and pagination of the admin dashboard tables."""
+
 import json
 from functools import partial
 from urllib.parse import urlencode
@@ -161,6 +163,11 @@ QUEUE_PAGE_SORTS = {
         "default_desc": False,
       },
       "message": {"label": "message", "key": "failed_execution__message", "default_desc": False},
+      "retry_at": {
+        "label": "retry at",
+        "key": "failed_execution__retry_at",
+        "default_desc": False,
+      },
     },
     "finished": {
       "finished_at": {"label": "finished at", "key": "finished_at", "default_desc": True},

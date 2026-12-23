@@ -1,3 +1,5 @@
+"""Django admin views for jobs, processes, queues, and recurring tasks."""
+
 import json
 from functools import wraps
 from urllib.parse import parse_qsl, urlencode
@@ -483,6 +485,7 @@ class JobAdmin(HiddenSidebarAdminMixin, admin.ModelAdmin):
     "failed_execution_link",
     "failed_exception_class",
     "failed_message",
+    "failed_retry_at",
     "failed_traceback",
   )
   search_fields = ("id", "task_path", "queue_name", "concurrency_key")
@@ -501,6 +504,7 @@ class JobAdmin(HiddenSidebarAdminMixin, admin.ModelAdmin):
           "failed_execution_link",
           "failed_exception_class",
           "failed_message",
+          "failed_retry_at",
           "failed_traceback",
         }
       )
@@ -569,6 +573,13 @@ class JobAdmin(HiddenSidebarAdminMixin, admin.ModelAdmin):
     if failed_execution is None:
       return None
     return failed_execution.message
+
+  @admin.display(description="retry at")
+  def failed_retry_at(self, obj):
+    failed_execution = getattr(obj, "failed_execution", None)
+    if failed_execution is None:
+      return None
+    return _format_admin_datetime(failed_execution.retry_at)
 
   @admin.display(description="traceback")
   def failed_traceback(self, obj):

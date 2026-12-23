@@ -1,3 +1,5 @@
+"""Deletes finished, failed, and recurring rows past their retention."""
+
 from datetime import timedelta
 
 from django.db import transaction
@@ -67,7 +69,7 @@ def clear_failed_jobs(
   with transaction.atomic(using=alias):
     queryset = (
       FailedExecution.objects.using(alias)
-      .filter(job__backend_alias=backend_alias, created_at__lt=cutoff)
+      .filter(job__backend_alias=backend_alias, created_at__lt=cutoff, retry_at__isnull=True)
       .order_by("created_at", "job_id")
     )
     if task_path is not None:

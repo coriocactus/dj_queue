@@ -15,8 +15,8 @@ from dj_queue.db import (
   owns_transaction,
   retry_transient_database_errors,
 )
-from dj_queue.exceptions import EnqueueError, exception_path
-from dj_queue.log import event_logging_enabled, log_event
+from dj_queue.exceptions import EnqueueError
+from dj_queue.log import event_logging_enabled, log_event, log_failed_attempt
 from dj_queue.models import (
   ClaimedExecution,
   Job,
@@ -25,6 +25,7 @@ from dj_queue.models import (
 from dj_queue.operations.claiming import ClaimedJob
 from dj_queue.operations.concurrency import release_concurrency_slot
 from dj_queue.operations.enqueue import _normalize_json_round_trip
+from dj_queue.operations.retries import next_retry_at
 from dj_queue.operations.state_rows import (
   _ensure_no_other_execution_state,
   _failed_execution_row,
@@ -174,28 +175,33 @@ def fail_claimed_job(
   alias = config.database_alias
   claimed_job, job = _split_claim(job, config=config)
   job = _with_attempt(job, claimed_job)
+  now = timezone.now()
+  retry_at = None
+  # any other failure repeats itself, or comes after the task has already completed
+  if failure_kind == "task_execution":
+    retry_at = next_retry_at(task, error, attempts=len(job.worker_ids), now=now)
 
   def fail_transition():
     with transaction.atomic(using=alias):
       _delete_claimed_execution(alias, job.id)
       Job.objects.using(alias).filter(pk=job.pk).update(
-        worker_ids=job.worker_ids, started_at=job.started_at, updated_at=timezone.now()
+        worker_ids=job.worker_ids, started_at=job.started_at, updated_at=now
       )
       _ensure_no_other_execution_state(alias, job, ignored_models=(ClaimedExecution,))
-      _failed_execution_row(job, error, traceback_text=traceback_text).save(using=alias)
+      _failed_execution_row(job, error, traceback_text=traceback_text, retry_at=retry_at).save(
+        using=alias
+      )
 
       release_concurrency_slot(job, task=task, config=config)
 
   retry_transient_database_errors(fail_transition, using=alias)
-  if event_logging_enabled():
-    log_event(
-      "job.failed",
-      backend_alias=config.backend_alias,
-      job_id=str(job.id),
-      failure_kind=failure_kind,
-      exception_class=exception_path(error),
-      message=str(error),
-    )
+  log_failed_attempt(
+    job,
+    error,
+    retry_at=retry_at,
+    backend_alias=config.backend_alias,
+    failure_kind=failure_kind,
+  )
   # callers fail a job while handling its error, which django's receiver logs
   send_task_failed(
     job,
@@ -203,6 +209,7 @@ def fail_claimed_job(
     traceback_text=traceback_text,
     task=task,
     claimed_job=claimed_job,
+    retry_at=retry_at,
     config=config,
   )
   return job

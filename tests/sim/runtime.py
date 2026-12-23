@@ -26,7 +26,7 @@ from dj_queue.models import (
 from dj_queue.operations.jobs import retry_failed_job, schedule_failed_job_retry
 from dj_queue.runtime.supervisor import AsyncSupervisor
 from tests.sim.config import fixed_now, simulation_tasks_settings
-from tests.tasks import echo, limited
+from tests.tasks import echo, flaky, limited
 
 logger = logging.getLogger("dj_queue.stress")
 
@@ -164,6 +164,7 @@ class RuntimeSimulation:
       self.enqueue_ready,
       self.enqueue_scheduled,
       self.enqueue_limited,
+      self.enqueue_flaky,
       self.schedule_recurring,
       self.unschedule_recurring,
       self.pause_random_queue,
@@ -244,6 +245,9 @@ class RuntimeSimulation:
       self.rng.randint(1, 2),
       value=self._next_value("limited"),
     )
+
+  def enqueue_flaky(self):
+    flaky.enqueue(self._next_value("flaky"))
 
   def schedule_recurring(self):
     key = f"sim-recurring-{self.rng.randint(0, 4)}"
@@ -561,6 +565,7 @@ class RuntimeSimulation:
 
   def _patch_runtime(self):
     self.monkeypatch.setattr("django.utils.timezone.now", lambda: self.now)
+    self.monkeypatch.setattr("dj_queue.operations.retries.random", self.rng)
     # the simulation steps every runner itself: no threads, sleeps, or restart delays
     self.monkeypatch.setattr(
       "dj_queue.runtime.supervisor.threading", SimpleNamespace(Thread=ManualThread)
@@ -585,6 +590,7 @@ class RuntimeSimulation:
       + ScheduledExecution.objects.count()
       + ClaimedExecution.objects.count()
       + BlockedExecution.objects.count()
+      + FailedExecution.objects.filter(retry_at__isnull=False).count()
     )
 
   def _running_tasks(self):

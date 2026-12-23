@@ -1,8 +1,12 @@
+"""Tasks that the tests enqueue."""
+
 import os
 import time
 from pathlib import Path
 
 from django.tasks import task
+
+from dj_queue.api import retry
 
 
 @task
@@ -28,6 +32,14 @@ def add(left, right):
 @task
 def fail(value=None):
   raise ValueError(value or "boom")
+
+
+@task(takes_context=True)
+@retry(max_attempts=3, backoff=30)
+def flaky(context, value=None):
+  if context.attempt < 2:
+    raise TimeoutError(value)
+  return value
 
 
 @task(queue_name="other")

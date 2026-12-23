@@ -29,8 +29,9 @@ def task_result_from_job(job):
       )
     ]
   elif job.failed:
-    status = TaskResultStatus.FAILED
-    finished_at = job.failed_execution.created_at
+    if job.failed_execution.retry_at is None:
+      status = TaskResultStatus.FAILED
+      finished_at = job.failed_execution.created_at
     last_attempted_at = job.started_at or job.failed_execution.created_at
     errors = [
       TaskError(
@@ -93,13 +94,9 @@ def task_result_for_execution(
   traceback_text="",
 ):
   """Describe an attempt from what its process knows, without reading the stored state."""
-  claim = {}
+  attempt = {"started_at": job.started_at, "worker_ids": job.worker_ids or ()}
   if claimed_job is not None:
-    claim = {
-      "started_at": claimed_job.claimed_at,
-      "last_attempted_at": claimed_job.claimed_at,
-      "worker_ids": claimed_job.worker_ids,
-    }
+    attempt = {"started_at": claimed_job.claimed_at, "worker_ids": claimed_job.worker_ids}
   errors = []
   if error is not None:
     errors = [TaskError(exception_class_path=exception_path(error), traceback=traceback_text)]
@@ -109,7 +106,8 @@ def task_result_for_execution(
     status=status,
     finished_at=finished_at,
     errors=errors,
-    **claim,
+    last_attempted_at=attempt["started_at"],
+    **attempt,
   )
 
 

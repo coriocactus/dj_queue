@@ -31,6 +31,7 @@ For trade-offs against Celery, RQ, Procrastinate, Huey, and other `django.tasks`
 - [Running the runtime](#running-the-runtime)
 - [Recurring tasks](#recurring-tasks)
 - [Concurrency controls](#concurrency-controls)
+- [Automatic retries](#automatic-retries)
 - [Queue and job operations](#queue-and-job-operations)
 - [Admin dashboard](#admin-dashboard)
 - [Monitoring and health](#monitoring-and-health)
@@ -145,7 +146,7 @@ Every live job has at most one execution-state row (`dj_queue_*_executions`). Fi
 | `scheduled` | `ScheduledExecution` | `READY` | Deferred until `scheduled_at <= now()`, then promoted by a dispatcher. |
 | `blocked` | `BlockedExecution` | `READY` | Waiting for a concurrency semaphore slot; promoted to `ready` on slot handoff or maintenance. |
 | `claimed` | `ClaimedExecution` | `RUNNING` | Locked by a registered worker process and executing in its thread pool. |
-| `failed` | `FailedExecution` | `FAILED` | Task raised, could not be imported, returned non-JSON data, or lost its worker process; kept until retried, discarded, or pruned. |
+| `failed` | `FailedExecution` | `FAILED`, or `READY` while a retry is scheduled | Task raised, could not be imported, returned non-JSON data, or lost its worker process; kept until retried, discarded, or pruned. |
 | `finished` | `Job.finished_at != None` | `SUCCESSFUL` | Completed normally (with `return_value`), or discarded at enqueue/dispatch by `on_conflict="discard"` (`return_value=None`). |
 
 Due `scheduled` jobs and retried `failed` jobs re-enter the dispatch path (`ready`, `scheduled`, `blocked`, or `finished` on discard-conflict); `blocked` jobs move only to `ready`. No promotion goes directly to `claimed`. If external data corruption leaves a job with multiple execution-state rows or combines `finished_at` with an execution-state row, `Job.status` reports `"invalid"` and `get_result()` returns `FAILED` with a `DjQueueError` diagnostic.
@@ -211,6 +212,8 @@ with transaction.atomic():
 Pass `using="<db_alias>"` to `enqueue_on_commit()` when wrapping a transaction on a non-`default` application database. Because `using` selects the `transaction.on_commit()` database alias, tasks that take a keyword argument literally named `using` should call `transaction.on_commit(lambda: task.enqueue(..., using=...), using=...)` directly.
 
 ### Result retrieval
+
+`TaskResult` reports `attempts`, `worker_ids`, and the time the latest attempt started, before and after the job finishes. Jobs that ran on a release before 0.20.0 have none of these.
 
 `backend.get_result(result_id)` and `await backend.aget_result(result_id)` load the persisted `Job` for that backend alias and return a `django.tasks.TaskResult`, or raise `django.tasks.exceptions.TaskResultDoesNotExist` if the job does not exist, belongs to another backend alias, or was deleted (`preserve_finished_jobs=False`, discarded, or pruned).
 
@@ -438,6 +441,41 @@ Concurrency policy (`concurrency_key`, `concurrency_limit`, `concurrency_duratio
 
 `dj_queue_semaphores` rows are shared across the queue database (`database_alias`). When multiple backend aliases share one queue database and require isolated limits, prefix `key` with the backend alias.
 
+## Automatic retries
+
+Decorate a task with `@retry` from `dj_queue.api` to run it again after a failure. Tasks without it are never retried automatically.
+
+```python
+from django.tasks import task
+from dj_queue.api import retry
+
+
+@task
+@retry(max_attempts=5, backoff=2, max_delay=600, on=(TimeoutError, ConnectionError))
+def sync_account(account_id: int) -> None: ...
+```
+
+Both decorator orders are supported, and `@retry` combines with `@concurrency`.
+
+| Name | Type | Default | Description |
+|---|---|---|---|
+| `max_attempts` | `int` | required | How often the job may run in total, including the first run (`>= 1`). |
+| `backoff` | `float` | `5` | Seconds (`>= 0`) before the second attempt. The delay doubles after each attempt. |
+| `max_delay` | `float` | `3600` | Upper limit in seconds for the delay (`> 0`, and at most one year). |
+| `on` | `type[Exception] \| tuple[type[Exception], ...]` | `Exception` | Exceptions to retry, including their subclasses. |
+
+Each delay is multiplied by a random factor from 0.5 to 1, so that jobs that failed together do not all return together.
+
+**A task with `@retry` can run more than once, so write it to tolerate that.** A failed attempt may already have sent a request or saved a row.
+
+- **Lost workers:** a job whose worker crashed or was killed fails with `ProcessExitError`, `ProcessMissingError`, or `ProcessPrunedError`. The default `on` covers them. If you pass your own `on`, add these exceptions from `dj_queue.exceptions` to retry such jobs too.
+- **Never retried:** a task that cannot be imported, and a return value that is not JSON.
+- **While a job waits:** it has the state `failed` with a `retry_at`, and `TaskResult.status` is `READY` with the last error in `errors`. Its concurrency slot is free. `is_finished` stays false until the job succeeds or uses its last attempt.
+- **Attempts:** `TaskResult.attempts` counts every run, and `context.attempt` gives the current one to a task that takes a context.
+- **After the last attempt:** the job stays `failed`. If you retry it yourself, it runs once more.
+- **Dispatcher:** a dispatcher starts the retries, so at least one must run. The delay is accurate to its `polling_interval`.
+- **Policy changes:** the policy is read from the task's code when an attempt fails, so a deploy changes it for queued jobs too.
+
 ## Queue and job operations
 
 ### Queue controls
@@ -465,7 +503,7 @@ for queue in QueueInfo.all(backend_alias="default"):
 
 ### Job retry, discard, and manual execution
 
-`dj_queue` does not run automatic retry or backoff policies; failed jobs retain `exception_class`, `message`, and `traceback` in `dj_queue_failed_executions` until acted on or pruned. Retry, schedule a future retry (`retry_at`, promoted by a dispatcher when due), or discard jobs by state (`claimed` jobs are never discardable):
+A failed job keeps its `exception_class`, `message`, and `traceback` in `dj_queue_failed_executions` until you act on it or it is pruned. For errors that go away by themselves, use [automatic retries](#automatic-retries). To act on jobs yourself, retry them, schedule a retry (`retry_at`, promoted by a dispatcher when due), or discard them by state (`claimed` jobs are never discardable):
 
 ```python
 from datetime import timedelta
@@ -514,6 +552,7 @@ All symbols exported in `dj_queue.api` (for schedule validation, see [`dj_queue.
 | `claim_ready_jobs` | `(*, limit: int, queues: str \| Sequence[str] \| None = None, process: Process \| None = None, backend_alias: str = "default", config=None) -> list[ClaimedJob]` | Atomically lock and claim up to `limit` unpaused `ready` jobs. |
 | `execute_claimed_job` | `(job: ClaimedJob \| Job \| UUID \| str, *, backend_alias: str = "default", config=None) -> Job` | Run a claimed job's task callable and persist its `finished` or `failed` outcome. |
 | `concurrency` | `(*, key: str \| Callable[..., str], limit: int, duration: int \| None = None, on_conflict: Literal["block", "discard"] = "block")` | Decorator attaching concurrency metadata to a task. |
+| `retry` | `(*, max_attempts: int, backoff: float = 5, max_delay: float = 3600, on: type[Exception] \| tuple[type[Exception], ...] = Exception)` | Decorator attaching an [automatic retry](#automatic-retries) policy to a task. |
 | `enqueue_on_commit` | `(task: Task, *args: Any, using: str \| None = None, **kwargs: Any) -> None` | Register `task.enqueue(*args, **kwargs)` via `transaction.on_commit(using=using)`. |
 | `schedule_recurring_task` | `(*, key: str, task_path: str, schedule: str, args: Sequence[Any] = (), kwargs: Mapping[str, Any] \| None = None, queue_name: str = "default", priority: int = 0, description: str = "", backend_alias: str = "default", config=None) -> RecurringTask` | Create or update a dynamic recurring task. |
 | `unschedule_recurring_task` | `(key: str, *, backend_alias: str = "default", config=None) -> int` | Delete a dynamic recurring task; returns deleted count (`0` or `1`). |
@@ -624,6 +663,7 @@ urlpatterns = [
 | `dj_queue_semaphores` | `gauge` | `queue_database` | `Semaphore` row count deduplicated by queue `database_alias`. |
 | `dj_queue_process_rows` | `gauge` | `backend` | Total `Process` row count (`live` plus `stale`). |
 | `dj_queue_failed_jobs` | `gauge` | `backend` | Current `FailedExecution` row count. |
+| `dj_queue_failed_jobs_awaiting_retry` | `gauge` | `backend` | Failed jobs with a scheduled retry. Subtract this from `dj_queue_failed_jobs` to alert on jobs that need attention. |
 | `dj_queue_failed_job_oldest_age_seconds` | `gauge` | `backend` | Age in seconds of the oldest failed job; omitted when failed count is `0`. |
 | `dj_queue_failed_job_retention_seconds` | `gauge` | `backend` | Configured `clear_failed_jobs_after` seconds; omitted when `None`. |
 | `dj_queue_failed_jobs_over_retention` | `gauge` | `backend` | Failed jobs older than `clear_failed_jobs_after`; omitted when `None`. |
@@ -636,7 +676,7 @@ urlpatterns = [
 |---|---|
 | `task_enqueued` | The transaction that enqueued the job commits. Bulk, recurring, and admin enqueues send it too. |
 | `task_started` | A worker is about to call the task. |
-| `task_finished` | A job is stored as finished or failed. This includes jobs that could not start and jobs lost with their worker. |
+| `task_finished` | An attempt ends and its job is stored as finished or failed. This includes jobs that could not start and jobs lost with their worker. The status is `READY` when a retry follows. |
 
 Use `task_finished` to report task errors to an error tracker:
 
@@ -671,7 +711,7 @@ LOGGING = {
 }
 ```
 
-The `WARNING` level also skips the two `INFO` records for each successful job, which saves worker time when you run many very short tasks.
+The `WARNING` level also hides attempts that will be retried, and it skips the two `INFO` records for each successful job, which saves worker time when you run many very short tasks.
 
 ### Structured log events and error callbacks
 
@@ -685,6 +725,7 @@ The `WARNING` level also skips the two `INFO` records for each successful job, w
 | `job.released` | `INFO` | `backend_alias`, `job_id`, `queue_name`, `priority` | Claimed job returned to `ready` by a stopping worker before its task started. |
 | `job.executed` | `INFO` | `backend_alias`, `job_id`, `status` | Claimed job completed (`status="success"`). |
 | `job.failed` | `INFO` | `backend_alias`, `job_id`, `exception_class`, `message`, optional `failure_kind` | Job marked failed from task import/execution/serialization, dispatch policy, or process recovery. |
+| `job.retry_scheduled` | `INFO` | `backend_alias`, `job_id`, `attempt`, `retry_at`, `exception_class`, `message`, optional `failure_kind` | Attempt failed and a retry policy scheduled the next one. Sent instead of `job.failed`. |
 | `job.retried` | `INFO` | `backend_alias`, `job_id`, `queue_name`, `priority` | Failed job redispatched immediately or via due `retry_at`. |
 | `job.discarded` | `INFO` | `backend_alias`, `job_id`, `reason` | Job discarded from `ready`, `scheduled`, `blocked`, or `failed` state. |
 | `job.dispatched_now` | `INFO` | `backend_alias`, `job_id`, `queue_name`, `priority`, `dispatched_as` | Scheduled job dispatched immediately from admin. |
@@ -729,7 +770,7 @@ Configured under `TASKS[backend_alias]["OPTIONS"]`:
 | `database_alias` | `str` | `"default"` | `DATABASES` key storing queue and runtime tables for this backend alias. |
 | `preserve_finished_jobs` | `bool` | `True` | Retain finished `Job` rows for result lookup and retention cleanup; `False` deletes `Job` rows on completion. |
 | `clear_finished_jobs_after` | `int \| None` | `86400` | Seconds (`>= 0`) before scheduler cleanup deletes finished jobs (when `preserve_finished_jobs=True`); `None` disables cleanup. |
-| `clear_failed_jobs_after` | `int \| None` | `None` | Seconds (`>= 0`) before scheduler cleanup deletes failed jobs; `None` disables cleanup. |
+| `clear_failed_jobs_after` | `int \| None` | `None` | Seconds (`>= 0`) before scheduler cleanup deletes failed jobs; `None` disables cleanup. Jobs with a scheduled retry are kept. |
 | `clear_recurring_executions_after` | `int \| None` | `None` | Seconds (`>= 0`) before scheduler cleanup deletes `dj_queue_recurring_executions` rows; `None` disables cleanup. |
 | `default_concurrency_duration` | `int` | `180` | Default semaphore TTL in seconds (`>= 1`) when `@concurrency` omits `duration`. |
 | `use_skip_locked` | `bool` | `True` | Enable `FOR UPDATE SKIP LOCKED` where the database supports it. |

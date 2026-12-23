@@ -1,3 +1,5 @@
+"""Projects queue snapshots onto backend-neutral metric families."""
+
 from dataclasses import dataclass
 
 from dj_queue import observability
@@ -154,6 +156,7 @@ def _semaphore_metric_family(snapshots):
 
 def _failed_job_metric_families(snapshots):
   jobs = []
+  awaiting_retry = []
   oldest_age = []
   retention = []
   over_retention = []
@@ -163,6 +166,7 @@ def _failed_job_metric_families(snapshots):
       continue
     labels = (snapshot.backend_alias,)
     jobs.append(MetricSample(labels=labels, value=metrics["count"]))
+    awaiting_retry.append(MetricSample(labels=labels, value=metrics["awaiting_retry_count"]))
     if metrics["oldest_age_seconds"] is not None:
       oldest_age.append(MetricSample(labels=labels, value=metrics["oldest_age_seconds"]))
     if metrics["retention_seconds"] is not None:
@@ -176,6 +180,13 @@ def _failed_job_metric_families(snapshots):
       metric_type="gauge",
       labels=("backend",),
       samples=tuple(jobs),
+    ),
+    MetricFamily(
+      name="dj_queue_failed_jobs_awaiting_retry",
+      help_text="Current failed job count with a scheduled retry by backend",
+      metric_type="gauge",
+      labels=("backend",),
+      samples=tuple(awaiting_retry),
     ),
     MetricFamily(
       name="dj_queue_failed_job_oldest_age_seconds",

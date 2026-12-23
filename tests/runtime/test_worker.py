@@ -586,35 +586,29 @@ def test_worker_fails_non_json_result_instead_of_stranding_claim():
   worker.stop()
 
 
-def test_execute_claimed_job_logs_task_failure_kind(monkeypatch):
-  events = []
+def test_execute_claimed_job_logs_task_failure_kind(caplog):
   make_ready_job(task=fail, args=["boom"])
   claimed_job = claim_ready_jobs(limit=1)[0]
-  monkeypatch.setattr("dj_queue.operations.execution.event_logging_enabled", lambda **kwargs: True)
-  monkeypatch.setattr(
-    "dj_queue.operations.execution.log_event",
-    lambda event, **fields: events.append((event, fields)),
+
+  with caplog.at_level("INFO", logger="dj_queue"):
+    execute_claimed_job(claimed_job)
+
+  failed_event = next(
+    record.dj_queue for record in caplog.records if record.getMessage() == "job.failed"
   )
-
-  execute_claimed_job(claimed_job)
-
-  failed_event = next(fields for event, fields in events if event == "job.failed")
   assert failed_event["failure_kind"] == "task_execution"
 
 
-def test_execute_claimed_job_logs_result_serialization_failure_kind(monkeypatch):
-  events = []
+def test_execute_claimed_job_logs_result_serialization_failure_kind(caplog):
   make_ready_job(task=non_json_result)
   claimed_job = claim_ready_jobs(limit=1)[0]
-  monkeypatch.setattr("dj_queue.operations.execution.event_logging_enabled", lambda **kwargs: True)
-  monkeypatch.setattr(
-    "dj_queue.operations.execution.log_event",
-    lambda event, **fields: events.append((event, fields)),
+
+  with caplog.at_level("INFO", logger="dj_queue"):
+    execute_claimed_job(claimed_job)
+
+  failed_event = next(
+    record.dj_queue for record in caplog.records if record.getMessage() == "job.failed"
   )
-
-  execute_claimed_job(claimed_job)
-
-  failed_event = next(fields for event, fields in events if event == "job.failed")
   assert failed_event["failure_kind"] == "result_serialization"
 
 

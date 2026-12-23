@@ -201,13 +201,18 @@ def test_backend_snapshot_exposes_failed_retention_metrics(settings):
   now = timezone.now()
   old_failed = make_failed_job(queue_name="alpha")
   recent_failed = make_failed_job(queue_name="alpha")
+  waiting = make_failed_job(queue_name="alpha")
+  FailedExecution.objects.filter(job=waiting).update(
+    created_at=now - timedelta(seconds=90), retry_at=now + timedelta(seconds=30)
+  )
   FailedExecution.objects.filter(job=old_failed).update(created_at=now - timedelta(seconds=120))
   FailedExecution.objects.filter(job=recent_failed).update(created_at=now - timedelta(seconds=30))
 
   snapshot = observability.backend_snapshot(backend_alias="default", now=now)
 
   assert snapshot.failed_metrics == {
-    "count": 2,
+    "count": 3,
+    "awaiting_retry_count": 1,
     "oldest_created_at": now - timedelta(seconds=120),
     "oldest_age_seconds": 120.0,
     "retention_seconds": 60,
