@@ -1,5 +1,8 @@
+"""Lists the runners that a configuration asks for."""
+
 from dataclasses import dataclass
 
+from dj_queue.runtime.coroutines import CoroutineWorker
 from dj_queue.runtime.dispatcher import Dispatcher
 from dj_queue.runtime.scheduler import Scheduler
 from dj_queue.runtime.worker import Worker
@@ -22,7 +25,7 @@ def runner_definitions(config):
       definitions.append(
         RunnerDefinition(
           kind="worker",
-          runner_class=Worker,
+          runner_class=Worker if worker_config.coroutines is None else CoroutineWorker,
           config=worker_config,
           name=f"worker-{suffix}",
         )

@@ -24,7 +24,7 @@ class Worker(BaseRunner):
 
   def __init__(self, config, *, pool=None, wakeup_backend=None, **kwargs):
     super().__init__(config, **kwargs)
-    self.pool = pool or WorkerPool(config.threads, wake_up=self.sleeper.wake_up)
+    self.pool = pool or self._build_pool()
     self._submitted_jobs = {}
     self._idle = False
     self.wakeup_backend = wakeup_backend or build_wakeup_backend(
@@ -37,6 +37,9 @@ class Worker(BaseRunner):
     process = super().start()
     self.wakeup_backend.start()
     return process
+
+  def _build_pool(self):
+    return WorkerPool(self.config.threads, wake_up=self.sleeper.wake_up)
 
   @property
   def polling_interval(self):

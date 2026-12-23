@@ -1,5 +1,6 @@
 """Tests for the worker runner: claiming, execution, and shutdown."""
 
+import asyncio
 import threading
 import time
 from concurrent.futures import Future
@@ -10,6 +11,7 @@ from uuid import uuid4
 import pytest
 from django.db import connection, connections, transaction
 from django.db.utils import OperationalError
+from django.tasks import task
 from django.utils import timezone
 
 import dj_queue.operations.enqueue as enqueue_operations
@@ -569,6 +571,27 @@ def test_worker_executes_failure_path():
   assert failed_execution.message == "boom"
   assert "ValueError" in failed_execution.traceback
   assert ClaimedExecution.objects.filter(job=job).exists() is False
+  worker.stop()
+
+
+@task
+def leave(error):
+  raise {"cancel": asyncio.CancelledError, "exit": SystemExit}[error]
+
+
+@pytest.mark.parametrize(
+  ("error", "stored"),
+  [("cancel", "asyncio.exceptions.CancelledError"), ("exit", "builtins.SystemExit")],
+)
+def test_task_that_ends_itself_fails_only_its_job(error, stored):
+  leave.enqueue(error)
+  worker = make_worker()
+  worker.start()
+
+  worker.poll_once()
+
+  assert FailedExecution.objects.get().exception_class == stored
+  assert worker.stop_requested() is False
   worker.stop()
 
 

@@ -1,3 +1,5 @@
+"""Tests for running the queue inside ASGI servers and Gunicorn."""
+
 import asyncio
 import os
 import subprocess
@@ -9,6 +11,7 @@ from django.core.management import call_command
 from django.db import connections
 from django.tasks import TaskResultStatus
 
+from dj_queue.contrib.asgi import DjQueueLifespan
 from dj_queue.models import Job, Process
 from dj_queue.runtime.supervisor import AsyncSupervisor
 from tests.factories import wait_until
@@ -89,6 +92,14 @@ class StubSupervisor:
   def stop(self):
     self.events.append("stop")
 
+  def wait_for_coroutines(self):
+    return None
+
+
+class WaitingSupervisor(StubSupervisor):
+  def wait_for_coroutines(self):
+    self.events.append("wait for coroutines")
+
 
 def stub_supervisors(monkeypatch, events, supervisor_class=StubSupervisor):
   aliases = []
@@ -142,6 +153,45 @@ def test_gunicorn_post_fork_starts_one_embedded_supervisor(monkeypatch):
   finally:
     gunicorn.worker_exit(object(), worker_one)
     gunicorn.worker_exit(object(), worker_two)
+
+
+def test_gunicorn_waits_for_coroutines_after_it_releases_the_lock(monkeypatch):
+  events = []
+  stub_supervisors(monkeypatch, events, WaitingSupervisor)
+
+  from dj_queue.contrib import gunicorn
+
+  monkeypatch.setattr(gunicorn, "_try_acquire_supervisor_lock", lambda **_kwargs: object())
+  monkeypatch.setattr(gunicorn, "_release_supervisor_lock", lambda _lock: events.append("release"))
+  worker = type("Worker", (), {"age": 1})()
+
+  gunicorn.post_fork(object(), worker)
+  gunicorn.worker_exit(object(), worker)
+
+  assert events == ["start", "stop", "release", "wait for coroutines"]
+
+
+def test_asgi_waits_for_coroutines_after_it_answers_the_server(monkeypatch):
+  events = []
+  stub_supervisors(monkeypatch, events, WaitingSupervisor)
+  messages = iter([{"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}])
+
+  async def receive():
+    return next(messages)
+
+  async def send(message):
+    events.append(message["type"])
+
+  application = DjQueueLifespan(None, forward_wrapped_lifespan=False)
+  asyncio.run(application({"type": "lifespan"}, receive, send))
+
+  assert events == [
+    "start",
+    "lifespan.startup.complete",
+    "stop",
+    "lifespan.shutdown.complete",
+    "wait for coroutines",
+  ]
 
 
 def test_gunicorn_retries_lock_until_replacement_worker_can_start(monkeypatch):

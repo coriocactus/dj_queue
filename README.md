@@ -279,6 +279,24 @@ Crashed runners in both modes are replaced immediately the first time, then afte
 
 Multiple hosts may run against the same queue database concurrently; workers, dispatchers, and schedulers coordinate through database locks and unique constraints. In multi-node deployments, keep static `recurring` definitions identical across full nodes and prefer one full `manage.py dj_queue` instance alongside additional `manage.py dj_queue --only-work` nodes. Add `--only-dispatch` nodes only when you need more scheduled-job promotion or concurrency-maintenance throughput. Set [`supervisor_pidfile`](#global-options) to prevent duplicate standalone supervisors on the same host.
 
+### Coroutine workers
+
+A thread worker runs an `async def` task in one of its threads, which stays busy while the task waits. For tasks that mostly wait for other services, use a worker with `coroutines` instead of `threads`. It runs that many jobs at once on one event loop:
+
+```python
+"workers": [
+  {"queues": ["default"], "threads": 5},
+  {"queues": ["webhooks"], "coroutines": 200},
+]
+```
+
+With tasks that wait 200 ms, 200 coroutines finished about 620 jobs/s in one process, and 8 threads finished 35.
+
+- Send only tasks that await their I/O to such a queue. A task that blocks without awaiting, such as a long calculation, stops every job in that worker.
+- Synchronous code in these tasks, including the ORM, runs in a thread and on a database connection of its own for each job, as in an async Django view. With many jobs that use the ORM, limit connections with Django's `pool` option or a lower `coroutines`.
+- A coroutine worker claims a job only when it can start it, so `prefetch_multiplier` does not apply.
+- Upgrade every `dj_queue` process to 0.20.0 before you add the option. Older releases reject it.
+
 ### Queue selectors and claiming order
 
 Worker `queues` accepts a string or an ordered sequence of selector strings:
@@ -793,7 +811,8 @@ Each mapping in `OPTIONS["workers"]`:
 | `threads` | `int` | `3` | Thread-pool size per worker runner (`>= 1`). |
 | `processes` | `int` | `1` | OS processes launched for this entry in `fork` mode (`>= 1`); normalized to `1` in `async` mode. |
 | `polling_interval` | `float` | `0.1` | Seconds (`> 0`) between ready-queue polls. An idle worker waits up to 1 second instead while PostgreSQL notifications reach it, and a notification wakes it at once. |
-| `prefetch_multiplier` | `int` | `2` | Upper bound (`threads * prefetch_multiplier`, `>= 1`) on in-flight plus queued claimed jobs; workers poll only while at least one thread is idle. |
+| `prefetch_multiplier` | `int` | `2` | Upper bound (`threads * prefetch_multiplier`, `>= 1`) on in-flight plus queued claimed jobs; workers poll only while at least one thread is idle. Use `1` for long tasks, so that no job waits behind them while another worker is idle. Use `8` for tasks of a few milliseconds, which tripled throughput at a 3 ms round trip to the database. |
+| `coroutines` | `int \| None` | `None` | Run up to this many jobs (`>= 1`) at once on one event loop instead of in threads. See [Coroutine workers](#coroutine-workers). Cannot be combined with `threads` or `prefetch_multiplier`. |
 
 ### Dispatcher options
 

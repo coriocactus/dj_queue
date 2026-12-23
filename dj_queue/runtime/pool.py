@@ -1,3 +1,5 @@
+"""The thread pool in which a worker executes its jobs."""
+
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
 
@@ -49,7 +51,7 @@ class WorkerPool:
       futures = list(self._futures)
       worker_thread_count = len(self._worker_thread_ids)
     if not futures:
-      self._close_worker_connections(worker_thread_count)
+      close_thread_connections(self._executor, worker_thread_count)
       self._executor.shutdown(wait=True, cancel_futures=False)
       self._notify_drained()
       return True
@@ -57,8 +59,7 @@ class WorkerPool:
     _, not_done = wait(futures, timeout=timeout)
     drained = not not_done
     cleanup_count = worker_thread_count - len(not_done)
-    if cleanup_count > 0:
-      self._close_worker_connections(cleanup_count)
+    close_thread_connections(self._executor, cleanup_count)
     self._executor.shutdown(wait=drained, cancel_futures=False)
     if drained:
       self._notify_drained()
@@ -85,26 +86,27 @@ class WorkerPool:
       callback()
     self._wake_up()
 
-  def _close_worker_connections(self, count):
-    if count <= 0:
-      return
-
-    barrier = threading.Barrier(count)
-
-    def close_connections():
-      try:
-        barrier.wait(timeout=1)
-      except threading.BrokenBarrierError:
-        pass
-      connections.close_all()
-
-    futures = [self._executor.submit(close_connections) for _index in range(count)]
-    wait(futures, timeout=2)
-    return
-
   def _notify_drained(self):
     with self._lock:
       callback = self._on_drained
       self._on_drained = None
     if callback is not None:
       callback()
+
+
+def close_thread_connections(executor, count):
+  """Close the connections of this many idle executor threads, one call in each."""
+  if count <= 0:
+    return
+
+  barrier = threading.Barrier(count)
+
+  def close_connections():
+    try:
+      barrier.wait(timeout=1)
+    except threading.BrokenBarrierError:
+      pass
+    connections.close_all()
+
+  futures = [executor.submit(close_connections) for _index in range(count)]
+  wait(futures, timeout=2)

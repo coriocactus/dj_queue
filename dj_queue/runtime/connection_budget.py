@@ -1,8 +1,11 @@
+"""Warns when persistent connections come close to PostgreSQL's limit."""
+
 import logging
 from dataclasses import dataclass
 
 from django.db import connections
 
+from dj_queue.config import COROUTINE_DATABASE_THREADS
 from dj_queue.db import database_capabilities, supports_listen_notify
 from dj_queue.log import log_event
 from dj_queue.sql import backend_sql
@@ -27,7 +30,11 @@ def persistent_connections_enabled(value):
 def estimate_persistent_connections(config):
   workers = sum(worker.processes for worker in config.workers)
   runners = workers + len(config.dispatchers) + (config.scheduler is not None)
-  worker_threads = sum(worker.processes * worker.threads for worker in config.workers)
+  worker_threads = sum(
+    worker.processes
+    * (worker.threads if worker.coroutines is None else COROUTINE_DATABASE_THREADS)
+    for worker in config.workers
+  )
   listeners = 0
   if config.listen_notify and supports_listen_notify(config.database_alias):
     listeners = workers

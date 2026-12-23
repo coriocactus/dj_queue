@@ -1,3 +1,5 @@
+"""Runs the queue inside one Gunicorn worker at a time."""
+
 import fcntl
 import hashlib
 import tempfile
@@ -116,8 +118,10 @@ def worker_exit(_server, worker):
   # the supervisor thread stops the supervisor and releases the lock on its way out
   thread = getattr(worker, "_dj_queue_supervisor_thread", None)
   if thread is not None:
-    worker._dj_queue_supervisor.request_stop()
+    supervisor = worker._dj_queue_supervisor
+    supervisor.request_stop()
     thread.join()
+    supervisor.wait_for_coroutines()
   _set_supervisor_state(worker, supervisor=None, supervisor_lock=None, supervisor_thread=None)
 
 

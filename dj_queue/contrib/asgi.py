@@ -1,3 +1,5 @@
+"""Runs the queue inside an ASGI server through its lifespan."""
+
 import asyncio
 import inspect
 import threading
@@ -64,6 +66,7 @@ class DjQueueLifespan:
     if supervisor is not None:
       supervisor.request_stop()
       await asyncio.to_thread(self._supervisor_thread.join)
+    return supervisor
 
   async def __call__(self, scope, receive, send):
     if scope["type"] != "lifespan":
@@ -98,7 +101,7 @@ class DjQueueLifespan:
           await self._start_supervisor()
           await send({"type": "lifespan.startup.complete"})
         elif message["type"] == "lifespan.shutdown":
-          await self._stop_supervisor()
+          supervisor = await self._stop_supervisor()
           response = None
           if wrapped_app_supports_lifespan:
             response = await self._forward_lifespan_message(
@@ -109,6 +112,8 @@ class DjQueueLifespan:
           await send(response)
           if wrapped_app_supports_lifespan and app_task is not None:
             await app_task
+          if supervisor is not None:
+            await asyncio.to_thread(supervisor.wait_for_coroutines)
           return
     finally:
       await self._stop_supervisor()

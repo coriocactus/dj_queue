@@ -1,3 +1,5 @@
+"""Loads and validates the typed configuration of a backend."""
+
 import json
 import math
 import os
@@ -20,6 +22,7 @@ DEFAULT_WORKER = {
   "processes": 1,
   "polling_interval": 0.1,
   "prefetch_multiplier": 2,
+  "coroutines": None,
 }
 
 DEFAULT_DISPATCHER = {
@@ -67,6 +70,9 @@ DEFAULT_OPTIONS = {
   "on_thread_error": None,
 }
 
+# database threads of a coroutine worker, which store the outcomes of its jobs
+COROUTINE_DATABASE_THREADS = 4
+
 DJ_QUEUE_BACKEND_PATH = "dj_queue.backend.DjQueueBackend"
 
 TRUTHY_ENV_VALUES = {"1", "true", "yes", "on"}
@@ -88,6 +94,7 @@ class WorkerConfig(ConfigValue):
   processes: int = 1
   polling_interval: float = 0.1
   prefetch_multiplier: int = 2
+  coroutines: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -505,6 +512,14 @@ def _build_worker_configs(raw_workers: Any, mode: str) -> tuple[WorkerConfig, ..
         f"dj_queue workers[{index}] must be a mapping, got {raw_worker!r}"
       )
     _reject_unknown_options(raw_worker, DEFAULT_WORKER, f"workers[{index}]")
+    coroutines = raw_worker.get("coroutines")
+    if coroutines is not None:
+      coroutines = _positive_int(coroutines, f"workers[{index}].coroutines")
+      for name in ("threads", "prefetch_multiplier"):
+        if name in raw_worker:
+          raise ImproperlyConfigured(
+            f"dj_queue workers[{index}] cannot combine coroutines with {name}"
+          )
 
     worker = WorkerConfig(
       queues=_as_queue_selectors(
@@ -525,6 +540,7 @@ def _build_worker_configs(raw_workers: Any, mode: str) -> tuple[WorkerConfig, ..
         raw_worker.get("prefetch_multiplier", DEFAULT_WORKER["prefetch_multiplier"]),
         f"workers[{index}].prefetch_multiplier",
       ),
+      coroutines=coroutines,
     )
 
     if mode == "async" and worker.processes > 1:

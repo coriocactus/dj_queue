@@ -127,11 +127,11 @@ def close_connections_before_fork():
       connection.close_pool()
 
 
-@contextmanager
-def connection_kept_open(alias):
+def keep_connection_open(alias):
   """Let this thread reuse its connection where Django would close it after every use.
 
-  Only for loops that run no project code, whose session state would otherwise outlive a job.
+  Only for threads that run no tasks, whose session state would otherwise outlive a job. Returns
+  the replaced settings, or None when the configured ones stay.
   """
   connection = connections[alias]
   settings = connection.settings_dict
@@ -140,8 +140,7 @@ def connection_kept_open(alias):
     or settings["OPTIONS"].get("pool")
     or database_capabilities(alias).uses_serialized_writes
   ):
-    yield
-    return
+    return None
 
   # connection wrappers belong to one thread, so the copy leaves every other thread as configured
   connection.settings_dict = {
@@ -149,11 +148,19 @@ def connection_kept_open(alias):
     "CONN_MAX_AGE": RUNNER_CONNECTION_MAX_AGE,
     "CONN_HEALTH_CHECKS": True,
   }
+  return settings
+
+
+@contextmanager
+def connection_kept_open(alias):
+  """Keep this thread's connection open for the length of a loop."""
+  replaced = keep_connection_open(alias)
   try:
     yield
   finally:
-    connection.settings_dict = settings
-    connection.close()
+    if replaced is not None:
+      connections[alias].settings_dict = replaced
+      connections[alias].close()
 
 
 def owns_transaction(using=DEFAULT_DB_ALIAS):

@@ -64,11 +64,70 @@ def execute_claimed_job(
 
   try:
     return_value = _call_task(task, claimed_job, job, args, kwargs, config=config)
-  except Exception as exc:
+  except KeyboardInterrupt:
+    raise
+  except BaseException as exc:
+    # a task that exits or cancels itself has failed, and must not take its worker with it
     return _execution_failure_outcome(
       claim, exc, task=task, failure_kind="task_execution", config=config
     )
 
+  return _store_return_value(claim, return_value, task=task, config=config)
+
+
+async def aexecute_claimed_job(claimed_job, *, config, call_task, run_sync):
+  """Execute a claimed job from an event loop.
+
+  call_task runs the task. Everything around it may use the database and goes through run_sync,
+  which runs a function in a thread.
+  """
+  call = await run_sync(_begin_attempt, claimed_job, config)
+  if call is None:
+    return
+  task, args, kwargs = call
+  try:
+    return_value = await call_task(task, args, kwargs)
+  except KeyboardInterrupt:
+    raise
+  except BaseException as error:
+    await run_sync(_fail_attempt, claimed_job, error, task, config)
+  else:
+    await run_sync(_finish_attempt, claimed_job, return_value, task, config)
+
+
+def _begin_attempt(claimed_job, config):
+  job = claimed_job.job
+  task = None
+  failure_kind = "task_import"
+  try:
+    task = import_string(job.task_path)
+    args = list(job.payload.get("args", []))
+    kwargs = dict(job.payload.get("kwargs", {}))
+    failure_kind = "task_execution"
+    args = _begin_call(task, claimed_job, job, args, config=config)
+  except Exception as exc:
+    _execution_failure_outcome(
+      claimed_job, exc, task=task, failure_kind=failure_kind, config=config
+    )
+    return None
+  return task, args, kwargs
+
+
+def _finish_attempt(claimed_job, return_value, task, config):
+  return _store_return_value(claimed_job, return_value, task=task, config=config)
+
+
+def _fail_attempt(claimed_job, error, task, config):
+  try:
+    # raised again in this thread, because django's receiver logs the exception being handled
+    raise error
+  except BaseException:
+    return _execution_failure_outcome(
+      claimed_job, error, task=task, failure_kind="task_execution", config=config
+    )
+
+
+def _store_return_value(claim, return_value, *, task, config):
   try:
     return_value = _normalize_return_value(return_value)
   except ValueError as exc:
@@ -84,6 +143,11 @@ def execute_claimed_job(
 
 
 def _call_task(task, claimed_job, job, args, kwargs, *, config):
+  args = _begin_call(task, claimed_job, job, args, config=config)
+  return task.call(*args, **kwargs)
+
+
+def _begin_call(task, claimed_job, job, args, *, config):
   if task.takes_context:
     if claimed_job is None:
       claimed_job = _load_claimed_job(job.id, config=config)
@@ -92,7 +156,7 @@ def _call_task(task, claimed_job, job, args, kwargs, *, config):
     context = TaskContext(task_result=task_result_for_claimed_job(task, claimed_job))
     args = [context, *args]
   send_task_started(job, task=task, claimed_job=claimed_job, config=config)
-  return task.call(*args, **kwargs)
+  return args
 
 
 def _execution_failure_outcome(job, error, *, task, failure_kind, config):

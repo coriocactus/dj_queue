@@ -295,6 +295,17 @@ class AsyncSupervisor(Supervisor):
   def __init__(self, *args, **kwargs):
     super().__init__(*args, **kwargs)
     self._hosts = {}
+    self.undrained_pools = []
+
+  def wait_for_coroutines(self):
+    """Wait for coroutine jobs that outlived the shutdown, before the process ends.
+
+    Python waits for pool threads by itself, but an event loop ends with the process.
+    """
+    for pool in self.undrained_pools:
+      wait_until_drained = getattr(pool, "wait_until_drained", None)
+      if wait_until_drained is not None:
+        wait_until_drained()
 
   @property
   def runners(self):
@@ -348,6 +359,8 @@ class AsyncSupervisor(Supervisor):
       runner.request_stop()
     for thread in self.runner_threads:
       thread.join()
+    pools = [getattr(runner, "pool", None) for runner in self.runners]
+    self.undrained_pools = [pool for pool in pools if pool is not None and pool.in_flight]
     self._hosts.clear()
     return []
 
